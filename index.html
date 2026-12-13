@@ -127,6 +127,17 @@ table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes
 /* a sticky box is placed from the inside of the sheet's padding, so it is pulled up by that padding to sit at the very top */
 #model3 .head,#details3 .head{position:sticky;top:-14px;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
 #opts3 #res3Where{flex:0 0 auto}
+/* the section plane's own row: axis, position, side */
+#opts3 .crow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px}
+#opts3 .crow[hidden]{display:none}
+#opts3 .crow .seg button{min-width:44px}
+#opts3 .cpos{display:flex;flex:1 1 260px;align-items:center;gap:4px;min-width:0}
+#opts3 .cstep{flex:0 0 auto;width:44px;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font-size:20px;line-height:1;padding:0}
+#opts3 #clip3Pos{flex:1 1 auto;min-width:0;height:40px;margin:0;accent-color:var(--accent)}
+#opts3 #h3Clip{flex:1 1 100%}
+.sheet .g3{display:flex;width:100%;margin:4px 0 6px}
+.sheet .g3 button{flex:1 1 0;min-width:0;padding:4px 4px;font-size:13px;line-height:1.15;white-space:normal}
+.sheet .field[hidden],.sheet #own3[hidden],.sheet #in3Inside[hidden]{display:none}
 @media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}.c3{padding:0 8px}}
 @media (orientation:landscape) and (max-height:500px){#opts3{padding-top:4px;padding-bottom:4px}#tools3{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools3 button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
 
@@ -2132,6 +2143,18 @@ var FEM3 = (function () {
     plane(pz || 0, [2, 4, 8, 10], [1, -1, 1, -1], s.Iy);
     return m;
   }
+  /* A bar carries force along its length only: its ends are pinned, so it has no bending, shear or twisting stiffness. */
+  function kBar(L, E, s) {
+    var k = new Float64Array(144), ea = E * s.A / L;
+    k[0] = ea; k[6] = -ea; k[6 * 12] = -ea; k[6 * 12 + 6] = ea;
+    return k;
+  }
+  /* Its mass moves with the straight line between its ends, in all three directions. */
+  function mBar(L, rho, s) {
+    var m = new Float64Array(144), mt = rho * s.A * L, d;
+    for (d = 0; d < 3; d++) { m[d * 12 + d] = mt / 3; m[d * 12 + 6 + d] = mt / 6; m[(6 + d) * 12 + d] = mt / 6; m[(6 + d) * 12 + 6 + d] = mt / 3; }
+    return m;
+  }
   /* Rows of the result are the local x, y, z axes in global coordinates. */
   function rotOf(ex, vref) {
     var ey = cross(vref, ex), n = vlen(ey);
@@ -2166,8 +2189,8 @@ var FEM3 = (function () {
       var el = model.elems[i], na = model.nodes[el.a], nb = model.nodes[el.b], ra = el.ra || Z, rb = el.rb || Z, s = model.secs[el.sec];
       var pa = [na.x + ra[0], na.y + ra[1], na.z + ra[2]], pb = [nb.x + rb[0], nb.y + rb[1], nb.z + rb[2]];
       var d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], L = vlen(d), R = rotOf([d[0] / L, d[1] / L, d[2] / L], el.vref || [0, 0, 1]);
-      var E = s.E || model.E, G = s.G || model.G, kl = kLocal(L, E, G, s), B = elemB(R, ra, rb);
-      out.push({ el: el, i: i, L: L, R: R, B: B, kl: kl.k, py: kl.py, pz: kl.pz, sec: s, pa: pa, pb: pb, E: E, G: G,
+      var E = s.E || model.E, G = s.G || model.G, kl = el.bar ? { k: kBar(L, E, s), py: 0, pz: 0 } : kLocal(L, E, G, s), B = elemB(R, ra, rb);
+      out.push({ el: el, i: i, L: L, R: R, B: B, kl: kl.k, py: kl.py, pz: kl.pz, sec: s, pa: pa, pb: pb, E: E, G: G, bar: !!el.bar,
         dof: [6 * el.a, 6 * el.a + 1, 6 * el.a + 2, 6 * el.a + 3, 6 * el.a + 4, 6 * el.a + 5, 6 * el.b, 6 * el.b + 1, 6 * el.b + 2, 6 * el.b + 3, 6 * el.b + 4, 6 * el.b + 5] });
     }
     return out;
@@ -2216,7 +2239,7 @@ var FEM3 = (function () {
   var MSG = {
     empty: 'There is no model to solve.',
     nosupport: 'Add at least one support: choose Support, then tap a point on the model.',
-    noload: 'Add a load: choose Load, then tap a point on the model, or switch on the weight of the steel.',
+    noload: 'Add a load: choose Load, then tap a point on the model, or switch on the own weight.',
     unstable: 'The model can still slide or turn as a whole, so it has no single answer. Add supports until it is held in every direction.',
     illcond: 'The numbers cannot be trusted for this combination of values. Check the wall thicknesses and the material in the model settings.'
   };
@@ -2263,7 +2286,7 @@ var FEM3 = (function () {
   function assemble(model, P, H, wantM) {
     var N = model.nodes.length, ND = 6 * N, K = new Float64Array(ND * ND), M = wantM ? new Float64Array(ND * ND) : null, i, a, b;
     P.forEach(function (p) {
-      var ke = btab(p.B, p.kl), me = wantM ? btab(p.B, mLocal(p.L, rhoOf(model, p), p.sec, p.py, p.pz)) : null;
+      var ke = btab(p.B, p.kl), me = wantM ? btab(p.B, p.bar ? mBar(p.L, rhoOf(model, p), p.sec) : mLocal(p.L, rhoOf(model, p), p.sec, p.py, p.pz)) : null;
       for (a = 0; a < 12; a++) for (b = 0; b < 12; b++) { K[p.dof[a] * ND + p.dof[b]] += ke[a * 12 + b]; if (me) M[p.dof[a] * ND + p.dof[b]] += me[a * 12 + b]; }
     });
     for (i = 0; i < ND; i++) if (H.spr[i] > 0) K[i * ND + i] += H.spr[i];
@@ -2283,7 +2306,7 @@ var FEM3 = (function () {
   }
   function fixedEnd(p, w) {   // equivalent end loads of a uniform load, in the element's local axes
     var R = p.R, L = p.L, wl = [R[0] * w[0] + R[1] * w[1] + R[2] * w[2], R[3] * w[0] + R[4] * w[1] + R[5] * w[2], R[6] * w[0] + R[7] * w[1] + R[8] * w[2]];
-    var h = L / 2, m = L * L / 12;
+    var h = L / 2, m = p.bar ? 0 : L * L / 12;   // a bar has pinned ends: it passes a load across it to its ends as forces only
     return [wl[0] * h, wl[1] * h, wl[2] * h, 0, -wl[2] * m, wl[1] * m, wl[0] * h, wl[1] * h, wl[2] * h, 0, wl[2] * m, -wl[1] * m];
   }
 
@@ -2352,6 +2375,10 @@ var FEM3 = (function () {
         if (abs(q[0]) > abs(m.N)) m.N = q[0];
         if (V > m.V) m.V = V; if (Mr > m.M) m.M = Mr; if (abs(q[3]) > m.T) m.T = abs(q[3]); if (sig > m.sig) m.sig = sig;
       });
+      if (p.bar && f0) {   // a load across a bar bends it like a beam on two pins: w L^2 / 8 at mid length
+        var wb = Math.hypot(f0[1], f0[2]) * 2 / p.L, Mm = wb * p.L * p.L / 8, Nm = (f[6] - f[0]) / 2, sm = abs(Nm) / sec.A + Mm * sec.cy / sec.Iy;
+        if (Mm > m.M) m.M = Mm; if (sm > m.sig) m.sig = sm;
+      }
     });
     res.memberForces = byMember;
   }
@@ -2360,6 +2387,10 @@ var FEM3 = (function () {
   function field(p, U, xi) {
     var ul = new Float64Array(12), a, b, s, L = p.L;
     for (a = 0; a < 12; a++) { s = 0; for (b = 0; b < 12; b++) s += p.B[a * 12 + b] * U[p.dof[b]]; ul[a] = s; }
+    if (p.bar) {   // a bar stays straight between its ends
+      var lb = [(1 - xi) * ul[0] + xi * ul[6], (1 - xi) * ul[1] + xi * ul[7], (1 - xi) * ul[2] + xi * ul[8]], Rb = p.R;
+      return [Rb[0] * lb[0] + Rb[3] * lb[1] + Rb[6] * lb[2], Rb[1] * lb[0] + Rb[4] * lb[1] + Rb[7] * lb[2], Rb[2] * lb[0] + Rb[5] * lb[1] + Rb[8] * lb[2], 0, 0, 0];
+    }
     function bend(phi, v1, t1, v2, t2) {
       var x2 = xi * xi, x3 = x2 * xi, d = 1 + phi;
       return [((1 - 3 * x2 + 2 * x3 + phi * (1 - xi)) * v1 + L * (xi - 2 * x2 + x3 + phi * (xi - x2) / 2) * t1 + (3 * x2 - 2 * x3 + phi * xi) * v2 + L * (-x2 + x3 - phi * (xi - x2) / 2) * t2) / d,
@@ -2372,15 +2403,21 @@ var FEM3 = (function () {
   }
 
   /* Best-fit motion of the whole model as a rigid body, and what is left when it is taken out. */
-  function rigidFit(nodes, U) {
-    var N = nodes.length, c = [0, 0, 0], i, j, k;
-    nodes.forEach(function (n) { c[0] += n.x / N; c[1] += n.y / N; c[2] += n.z / N; });
+  /* The rigid motion that fits the node movements best, and what is left when it is taken out at every node.
+     use: optional function (node, index) that picks the nodes the fit is made on; without it, or if it picks none, all nodes. */
+  /* Best-fit rigid motion. weight(node, i) is optional: how much each node counts (0 leaves it out); without it every node counts once. */
+  function rigidFit(nodes, U, weight) {
+    var N = nodes.length, c = [0, 0, 0], i, j, k, n = 0, wt = new Float64Array(N);
+    for (i = 0; i < N; i++) { var wi = weight ? +weight(nodes[i], i) : 1; wt[i] = wi > 0 ? wi : 0; n += wt[i]; }
+    if (!(n > 0)) { wt.fill(1); n = N; }
+    for (i = 0; i < N; i++) if (wt[i]) { c[0] += wt[i] * nodes[i].x / n; c[1] += wt[i] * nodes[i].y / n; c[2] += wt[i] * nodes[i].z / n; }
     var A = new Float64Array(36), b = new Float64Array(6);
     for (i = 0; i < N; i++) {
+      if (!wt[i]) continue;
       var r = [nodes[i].x - c[0], nodes[i].y - c[1], nodes[i].z - c[2]];
       for (var d = 0; d < 3; d++) {
         var e = [0, 0, 0]; e[d] = 1; var rc = cross(r, e), row = [e[0], e[1], e[2], rc[0], rc[1], rc[2]];
-        for (j = 0; j < 6; j++) { b[j] += row[j] * U[6 * i + d]; for (k = 0; k < 6; k++) A[j * 6 + k] += row[j] * row[k]; }
+        for (j = 0; j < 6; j++) { b[j] += wt[i] * row[j] * U[6 * i + d]; for (k = 0; k < 6; k++) A[j * 6 + k] += wt[i] * row[j] * row[k]; }
       }
     }
     if (cholesky(A, 6) >= 0) return { t: [0, 0, 0], r: [0, 0, 0], c: c, U: U };
@@ -2453,11 +2490,45 @@ var FEM3 = (function () {
   var GEO = { rc: 5, ro: 6.25, R: 51.75, zk: -20, zt: 15, zp: -16.5, pb: 12.5, ph: 7, zs: 14.545, ds: 0.91, ang: [180, 60, -60], colz: [-20, -16.5, -14, -7, 0, 7.5, 15] };
   var ZN = ['keel', 'pontoon level', 'fairlead level', '7 m under water', 'waterline', '7.5 m above water', 'top'];
   function arm(k) { var a = GEO.ang[k] * PI / 180; return [Math.cos(a), Math.sin(a), 0]; }
-  /* o: {tHull, tStrut (m), E, G (Pa), rho, struts, rigid, nPon, nStrut} */
+  /* Stiffeners that run along a member, spread evenly round the inside of its wall: n of them, each with area a (m2).
+     They add to the area and to the bending stiffness, not to the twisting or shear stiffness. Their own centres sit STIFF_IN inside the inner face of the wall. */
+  var STIFF_IN = 0.2, STIFF_DRAW = 0.4, STRUT_N = 4;
+  function stiffen(sec, n, a) {
+    var dA = n * a; if (!(dA > 0)) return sec;
+    if (sec.kind === 'tube') { var r = Math.max(0, sec.D / 2 - sec.t - STIFF_IN), dI = dA * r * r / 2; sec.Iy += dI; sec.Iz += dI; }
+    else {
+      var b = Math.max(0, sec.b - 2 * sec.t - 2 * STIFF_IN), h = Math.max(0, sec.h - 2 * sec.t - 2 * STIFF_IN), per = 2 * (b + h), lam = per > 0 ? dA / per : 0;
+      sec.Iy += lam * (b * h * h / 2 + h * h * h / 6); sec.Iz += lam * (h * b * b / 2 + b * b * b / 6);
+    }
+    sec.A += dA; sec.aStiff = dA;
+    return sec;
+  }
+  /* o: {tHull, tStrut (m), E, G (Pa), rho, struts, rigid, nPon, nStrut, strut, g}
+     strut: 'beam' (the default), 'bar' (pinned ends, force along the strut only) or 'off'.
+     g: {cc, oc, pon, st}, the centre column, the outer columns, the pontoons and the struts, each {t (m), E, G (Pa), rho, nS, aS (m2), nB, tB (m)}:
+     its own wall and material, nS stiffeners of area aS along each member, and nB bulkheads tB thick across it (their mass is spread along the member).
+     What g leaves out comes from tHull, tStrut, E, G and rho. */
   function floater(o) {
     o = o || {};
-    var tH = o.tHull > 0 ? o.tHull : 0.05, tS = o.tStrut > 0 ? o.tStrut : 0.025, rigid = o.rigid !== false, struts = o.struts !== false, nP = o.nPon || 5, nS = o.nStrut || 4;
+    var tH = o.tHull > 0 ? o.tHull : 0.05, tS = o.tStrut > 0 ? o.tStrut : 0.025, rigid = o.rigid !== false, nP = o.nPon || 5;
+    var kind = o.struts === false ? 'off' : o.strut === 'bar' || o.strut === 'off' ? o.strut : 'beam', struts = kind !== 'off', bar = kind === 'bar', nS = bar ? 1 : (o.nStrut || STRUT_N);
     var secs = [tube(2 * GEO.rc, tH), tube(2 * GEO.ro, tH), box(GEO.pb, GEO.ph, tH), tube(GEO.ds, tS)];
+    var GK = ['cc', 'oc', 'pon', 'st'], lens = [GEO.zt - GEO.zk, GEO.zt - GEO.zk, GEO.R - GEO.rc - GEO.ro, 0], inner = { cc: { nS: 0, nB: 0 }, oc: { nS: 0, nB: 0 }, pon: { nS: 0, nB: 0 } }, any = false;
+    GK.forEach(function (key, i) {
+      var q = o.g && o.g[key]; if (!q) return;
+      var s = q.t > 0 ? (i === 2 ? box(GEO.pb, GEO.ph, q.t) : tube(i === 0 ? 2 * GEO.rc : i === 1 ? 2 * GEO.ro : GEO.ds, q.t)) : secs[i];
+      if (q.E > 0) s.E = q.E; if (q.G > 0) s.G = q.G; if (q.rho > 0) s.rho = q.rho;
+      if (i < 3) {
+        var ns = q.nS > 0 && q.aS > 0 ? Math.round(q.nS) : 0, nb = q.nB > 0 && q.tB > 0 ? Math.round(q.nB) : 0;
+        if (ns) stiffen(s, ns, q.aS);
+        if (nb) {   // the plates that close the member off inside: mass only, spread along the member
+          var hole = s.kind === 'tube' ? PI * (s.D / 2 - s.t) * (s.D / 2 - s.t) : (s.b - 2 * s.t) * (s.h - 2 * s.t);
+          s.vBulk = nb * hole * q.tB; s.rho = (s.rho || (o.rho > 0 ? o.rho : 7850)) * (1 + s.vBulk / (s.A * lens[i]));
+        }
+        inner[key] = { nS: ns, nB: nb }; if (ns || nb) any = true;
+      }
+      secs[i] = s;
+    });
     var nodes = [], elems = [], members = [], col = [], c, k, j;
     function member(type, name, idx) { var m = { id: members.length, key: type + idx, type: type, name: name, idx: idx, elems: [], nodes: [] }; members.push(m); return m; }
     function node(x, y, z, name, m, key) { nodes.push({ x: x, y: y, z: z, name: name, key: key, member: m.id }); m.nodes.push(nodes.length - 1); return nodes.length - 1; }
@@ -2484,13 +2555,14 @@ var FEM3 = (function () {
       for (j = 1; j <= nS; j++) {
         var rs = r1 + (r2 - r1) * j / nS, cs = j === nS ? col[k + 1][6] : node(rs * e2[0], rs * e2[1], GEO.zs, 'Strut ' + (k + 1) + ', ' + rs.toFixed(1) + ' m from the centre', ms, 's' + k + ':' + j);
         elem(prev, cs, 3, ms, j === 1 ? [r1 * e2[0], r1 * e2[1], dz] : null, j === nS ? [(r2 - GEO.R) * e2[0], (r2 - GEO.R) * e2[1], dz] : null, [0, 0, 1]);
+        if (bar) elems[elems.length - 1].bar = true;
         if (!rigid) thin(nS, j);
         prev = cs;
       }
       ms.r1 = r1; ms.r2 = r2;
     }
     return { nodes: nodes, elems: elems, secs: secs, members: members, col: col, E: o.E > 0 ? o.E : 200e9, G: o.G > 0 ? o.G : 79.3e9, rho: o.rho > 0 ? o.rho : 7850,
-      supports: [], loads: [], dloads: [], gravity: 0, opts: { tHull: tH, tStrut: tS, rigid: rigid, struts: struts } };
+      supports: [], loads: [], dloads: [], gravity: 0, inner: any ? inner : null, opts: { tHull: tH, tStrut: tS, rigid: rigid, struts: struts, strut: kind } };
   }
   function steelMass(model) { var m = 0; prep(model).forEach(function (p) { m += rhoOf(model, p) * p.sec.A * p.L; }); return m; }
   /* Volume of the outer shape below the waterline: columns plus the Y of pontoons outside the column footprints. */
@@ -2543,6 +2615,21 @@ var FEM3 = (function () {
         face([rings[k][j], rings[k][(j + 1) % NS], rings[k + 1][(j + 1) % NS], rings[k + 1][j]], [base.x, base.y, (zs[k] + zs[k + 1]) / 2], m.id, 'wall');
       face(rings[rings.length - 1].slice(), [base.x, base.y, 0], m.id, 'cap');
       if (c) face(rings[0].slice(), [base.x, base.y, 0], m.id, 'cap');
+      /* what is inside, seen only through a section: bulkheads as plates across the column, stiffeners as lines along its wall */
+      var inn = model.inner && model.inner[c ? 'oc' : 'cc'];
+      if (inn && inn.nB) for (k = 1; k <= inn.nB; k++) {
+        var zq = zs[0] + (zs[zs.length - 1] - zs[0]) * k / (inn.nB + 1), sq = along(m, zq - GEO.zk, [base.x, base.y, GEO.zk], [0, 0, 1]), disc = [];
+        for (j = 0; j < NS; j++) { var aq = 2 * PI * (j + 0.5) / NS; disc.push(vert([base.x + 0.99 * r * Math.cos(aq), base.y + 0.99 * r * Math.sin(aq), zq], sq)); }
+        faces.push({ v: disc, member: m.id, kind: 'bulk' });
+      }
+      if (inn && inn.nS) for (k = 0; k < inn.nS; k++) (function (ak) {
+        var pv = -1;
+        zs.forEach(function (z) {
+          var v = vert([base.x + (r - STIFF_DRAW) * Math.cos(ak), base.y + (r - STIFF_DRAW) * Math.sin(ak), z], along(m, z - GEO.zk, [base.x, base.y, GEO.zk], [0, 0, 1]));
+          if (pv >= 0) lines.push({ v: [pv, v], member: m.id, w: 0.3, inner: true });
+          pv = v;
+        });
+      })(2 * PI * (k + 0.5) / inn.nS);
     });
     /* pontoons: one Y-shaped box, cut round the outer columns */
     var hw = GEO.pb / 2, s0 = GEO.pb / (2 * sqrt(3)), zb = GEO.zk, zt = GEO.zk + GEO.ph, cn = model.col[0][1], hubT = [], hubB = [];
@@ -2557,6 +2644,24 @@ var FEM3 = (function () {
         rings.push(ring);
       });
       hubT.push(rings[0][0], rings[0][1]); hubB.push(rings[0][3], rings[0][2]);
+      var innP = model.inner && model.inner.pon, stAt = function (s) { return s <= m.r1 + 1e-9 ? stNode(cn) : s >= m.r2 - 1e-9 ? stNode(outer) : along(m, s, [0, 0, GEO.zp], e); };
+      if (innP && innP.nB) for (j = 1; j <= innP.nB; j++) {
+        var sb = GEO.rc + (sEnd - GEO.rc) * j / (innP.nB + 1), stp = stAt(sb), pl = [];
+        [[hw, zt], [-hw, zt], [-hw, zb], [hw, zb]].forEach(function (q) { pl.push(vert([sb * e[0] + 0.99 * q[0] * nrm[0], sb * e[1] + 0.99 * q[0] * nrm[1], GEO.zp + 0.99 * (q[1] - GEO.zp)], stp)); });
+        faces.push({ v: pl, member: m.id, kind: 'bulk' });
+      }
+      if (innP && innP.nS) {
+        var bi = 2 * (hw - STIFF_DRAW), hi = GEO.ph - 2 * STIFF_DRAW, per = 2 * (bi + hi);
+        for (j = 0; j < innP.nS; j++) (function (u) {
+          var yy, zz, pv = -1;
+          if (u < bi) { yy = -bi / 2 + u; zz = hi / 2; } else if (u < bi + hi) { yy = bi / 2; zz = hi / 2 - (u - bi); } else if (u < 2 * bi + hi) { yy = bi / 2 - (u - bi - hi); zz = -hi / 2; } else { yy = -bi / 2; zz = -hi / 2 + (u - 2 * bi - hi); }
+          S.forEach(function (s) {
+            var v = vert([s * e[0] + yy * nrm[0], s * e[1] + yy * nrm[1], GEO.zp + zz], stAt(s));
+            if (pv >= 0) lines.push({ v: [pv, v], member: m.id, w: 0.3, inner: true });
+            pv = v;
+          });
+        })(per * (j + 0.5) / innP.nS);
+      }
       var so = stNode(outer), endRing = [], cxy = [GEO.R * e[0], GEO.R * e[1]], arcT = [], arcB = [];
       [[hw, zt], [-hw, zt], [-hw, zb], [hw, zb]].forEach(function (q) { endRing.push(vert([cxy[0] + q[0] * nrm[0], cxy[1] + q[0] * nrm[1], q[1]], so)); });
       for (j = 1; j < 8; j++) {   // the cut round the column, from one tangent point to the other; the middle point touches the last ring
@@ -2615,8 +2720,19 @@ var FEM3 = (function () {
     return D;
   }
 
-  return { tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
-    floater: floater, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, GEO: GEO, arm: arm, MSG: MSG,
+  /* Weight per node for the rigid fit: the length of column and pontoon it stands for (half of each element on it). Struts count 0,
+     so the fit does not change with how finely the struts are divided or whether they are bars. */
+  function hullWeights(model) {
+    var w = new Float64Array(model.nodes.length);
+    model.elems.forEach(function (e) {
+      var m = model.members[e.member]; if (!m || m.type === 'strut') return;
+      var a = model.nodes[e.a], b = model.nodes[e.b], L = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      w[e.a] += L / 2; w[e.b] += L / 2;
+    });
+    return w;
+  }
+  return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
+    floater: floater, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
@@ -2626,7 +2742,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
 (function () {
   'use strict';
   if (typeof document === 'undefined' || typeof FEM3 === 'undefined') return;
-  var PI = Math.PI, KEY = 'femsketch3d.v1', NMODES = 20, GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, YIELD = 355e6;
+  var PI = Math.PI, KEY = 'femsketch3d.v1', NMODES = 20, GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, INS = 0x4000, CEPS = 1e-4;
   function $(id) { return document.getElementById(id); }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
@@ -2658,8 +2774,17 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   })();
   function rampCss(t) { var i = Math.round(clamp(t, 0, 1) * 255); return 'rgb(' + LUT[3 * i] + ',' + LUT[3 * i + 1] + ',' + LUT[3 * i + 2] + ')'; }
 
+  /* materials to choose from: E and G in GPa, density in kg/m3, yield in MPa */
+  var MATS = { steel: { name: 'Steel S355', E: 200, G: 79.3, rho: 7850, fy: 355 }, alu: { name: 'Aluminium 5083', E: 70, G: 26.3, rho: 2660, fy: 215 } };
+  /* the four groups of members; each has its own wall, material and inside parts */
+  var GROUPS = [['cc', 'Centre column', 'the centre column'], ['oc', 'Outer columns', 'one outer column'], ['pon', 'Pontoons', 'one pontoon'], ['st', 'Struts', 'one strut']];
+  var LIM = { t: [5, 500], tSt: [3, 400], E: [1, 1000], G: [0.3, 500], rho: [100, 20000], fy: [10, 2000], nS: [0, 72], aS: [1, 2000], nB: [0, 12], tB: [3, 100] };
+  var EXAMPLE = { t: 30, nS: 24, aS: 200, nB: 4, tB: 24 };   // a made-up layout that gives about the published steel mass
+  function group0(t) { return { t: t, mat: 'steel', E: 200, G: 79.3, rho: 7850, fy: 355, nS: 0, aS: 100, nB: 0, tB: 12 }; }
+  function opts0() { return { g: { cc: group0(50), oc: group0(50), pon: group0(50), st: group0(25) }, strut: 'beam', rigid: true }; }
+  function matOf(a) { return a.mat === 'own' ? a : MATS[a.mat] || MATS.steel; }
   function defaults() {
-    var s = { v: 1, open: false, opts: { tHull: 50, tStrut: 25, E: 200, G: 79.3, rho: 7850, struts: true, rigid: true }, supports: [], loads: [], dloads: [], gravity: false, az: AZ0, el: EL0, mesh: false };
+    var s = { v: 1, open: false, opts: opts0(), supports: [], loads: [], dloads: [], gravity: false, az: AZ0, el: EL0, mesh: false, clip: { on: false, axis: 1, pos: 0, sgn: 1 } };
     setCase(s, 'thrust'); return s;
   }
   function setCase(s, id) {
@@ -2669,11 +2794,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     s.dloads = []; s.gravity = c.gravity;
   }
   var S = defaults();
-  var ui = { on: false, mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, val: { F: 2.5, M: 100, q: 50 }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
+  var ui = { on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, val: { F: 2.5, M: 100, q: 50 }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
     modes: null, modeIx: 0, amp: 1, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
   var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, em = null, pal, brand0 = '', rx0 = 0, ry0 = 0, rx1 = -1, ry1 = -1;
-  var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null;
+  var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
   var toastTimer = null, raf = 0, animT0 = 0, saveTimer = null, ptrs = {}, gest = null, paused = false, calm = false, busy = false, glyphCol = null;
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function clock() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
@@ -2685,12 +2810,34 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   function save() { try { S.az = cam.az; S.el = cam.el; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage may be off */ } }
   function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
   function num(v, lo, hi, dflt) { v = +v; return isFinite(v) && v >= lo && v <= hi ? v : dflt; }
+  function cleanOpts(o) {
+    var out = opts0(); o = o || {};
+    if (o.g && typeof o.g === 'object') {
+      GROUPS.forEach(function (q) {
+        var a = o.g[q[0]] || {}, c = out.g[q[0]], st = q[0] === 'st', tl = st ? LIM.tSt : LIM.t;
+        c.t = num(a.t, tl[0], tl[1], c.t);
+        ['E', 'G', 'rho', 'fy', 'aS', 'tB'].forEach(function (k) { c[k] = num(a[k], LIM[k][0], LIM[k][1], c[k]); });
+        if (!gOk(c.E, c.G)) c.G = gFor(c.E);
+        c.mat = a.mat === 'own' || (typeof a.mat === 'string' && has(MATS, a.mat)) ? a.mat : 'steel';
+        if (!st) { c.nS = Math.round(num(a.nS, LIM.nS[0], LIM.nS[1], 0)); if (c.nS > 0 && c.nS < 3) c.nS = 3; c.nB = Math.round(num(a.nB, LIM.nB[0], LIM.nB[1], 0)); }
+      });
+      out.strut = o.strut === 'bar' || o.strut === 'off' ? o.strut : 'beam';
+    } else {   // saved by the earlier version: one wall for the hull, one for the struts, one material for all
+      var tH = num(o.tHull, 5, 500, 50), tS = num(o.tStrut, 3, 400, 25), E = num(o.E, 1, 1000, 200), G = num(o.G, 0.3, 500, 79.3), rho = num(o.rho, 100, 20000, 7850);
+      if (!gOk(E, G)) G = gFor(E);
+      var own = !(E === 200 && G === 79.3 && rho === 7850);
+      GROUPS.forEach(function (q) { var c = out.g[q[0]]; c.t = q[0] === 'st' ? tS : tH; if (own) { c.mat = 'own'; c.E = E; c.G = G; c.rho = rho; } });
+      out.strut = o.struts === false ? 'off' : 'beam';
+    }
+    out.rigid = o.rigid !== false;
+    return out;
+  }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
-      var o = d.opts || {}, df = S.opts;
-      S.opts = { tHull: num(o.tHull, 5, 500, df.tHull), tStrut: num(o.tStrut, 3, 400, df.tStrut), E: num(o.E, 1, 1000, df.E), G: num(o.G, 0.3, 500, df.G), rho: num(o.rho, 100, 20000, df.rho), struts: o.struts !== false, rigid: o.rigid !== false };
-      if (!gOk(S.opts.E, S.opts.G)) S.opts.G = gFor(S.opts.E);
+      S.opts = cleanOpts(d.opts);
+      var c = d.clip || {};
+      S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, pos: num(c.pos, -200, 200, 0), sgn: c.sgn === -1 ? -1 : 1 };
       if (Array.isArray(d.supports)) S.supports = d.supports.filter(function (q) { return q && typeof q.key === 'string' && typeof q.type === 'string' && has(SUP, q.type) && (q.type !== 'water' || q.key.charAt(0) === 'c'); }).map(function (q) { return { key: q.type === 'water' ? q.key.split(':')[0] + ':0' : q.key, type: q.type }; });
       if (Array.isArray(d.loads)) S.loads = d.loads.filter(function (q) { return q && typeof q.key === 'string' && (q.kind === 'F' || q.kind === 'M') && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return { key: q.key, kind: q.kind, axis: q.axis | 0, val: +q.val }; });
       if (Array.isArray(d.dloads)) S.dloads = d.dloads.filter(function (q) { return q && typeof q.member === 'string' && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return { member: q.member, axis: q.axis | 0, val: +q.val }; });
@@ -2701,7 +2848,19 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
 
   /* ---------- the model and its drawing surface ---------- */
   var MODE_STRUT = 2;   // for vibration modes every strut piece is cut in this many, so that the struts' second bending shapes are right to about a part in a thousand
-  function floaterOpts(nStrut) { var o = S.opts; return { tHull: o.tHull / 1000, tStrut: o.tStrut / 1000, E: o.E * 1e9, G: o.G * 1e9, rho: o.rho, struts: o.struts, rigid: o.rigid, nStrut: nStrut }; }
+  function floaterOpts(nStrut) {
+    var o = S.opts, g = {};
+    GROUPS.forEach(function (q) { var a = o.g[q[0]], m = matOf(a); g[q[0]] = { t: a.t / 1000, E: m.E * 1e9, G: m.G * 1e9, rho: m.rho, nS: a.nS, aS: a.aS / 1e4, nB: a.nB, tB: a.tB / 1000 }; });
+    return { g: g, strut: o.strut, rigid: o.rigid, nStrut: nStrut };
+  }
+  function gKey(m) { return m.type === 'col' ? (m.idx ? 'oc' : 'cc') : m.type === 'pon' ? 'pon' : 'st'; }
+  /* the section plane: what lies on its far side is not drawn. It cuts the material, so the cut stays with the hull when it deforms. */
+  function setClip() {
+    var c = S.clip, a = c.axis, i;
+    c.pos = clamp(c.pos, BB[a][0], BB[a][1]);
+    CL = !!c.on; if (!CL || !C) return;
+    for (i = 0; i < nV; i++) C[i] = c.sgn * (W0[3 * i + a] - c.pos);
+  }
   function remodel() {
     var o = S.opts, i, n0 = S.supports.length + S.loads.length + S.dloads.length;
     M = FEM3.floater(floaterOpts());
@@ -2714,9 +2873,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     nV = SK.V.length; W0 = new Float64Array(3 * nV); W1 = new Float64Array(3 * nV); T = new Float32Array(nV);
     X0 = new Float32Array(nV); Y0 = new Float32Array(nV); Z0 = new Float32Array(nV); X1 = new Float32Array(nV); Y1 = new Float32Array(nV); Z1 = new Float32Array(nV);
     for (i = 0; i < nV; i++) { W0[3 * i] = SK.V[i][0]; W0[3 * i + 1] = SK.V[i][1]; W0[3 * i + 2] = SK.V[i][2]; }
+    BB = [[Infinity, -Infinity], [Infinity, -Infinity], [Infinity, -Infinity]];
+    SK.faces.forEach(function (f) { f.v.forEach(function (v) { for (var a = 0; a < 3; a++) { var w = SK.V[v][a]; if (w < BB[a][0]) BB[a][0] = w; if (w > BB[a][1]) BB[a][1] = w; } }); });
+    BB = BB.map(function (q) { return [Math.floor(q[0] * 4) / 4, Math.ceil(q[1] * 4) / 4]; });
+    C = new Float32Array(nV); setClip();
     SK.faces.forEach(function (f) {
       var z = 0; f.v.forEach(function (v) { z += SK.V[v][2]; }); z /= f.v.length; f.wet = z < -0.01;
-      f.oid = f.kind === 'deck' ? 1000 : f.kind === 'keel' ? 1001 : f.kind === 'side' ? 1010 + f.member : f.kind === 'cap' ? 200 + 2 * f.member + (z > 0 ? 1 : 0) : 100 + f.member;
+      f.oid = f.kind === 'bulk' ? 2000 + f.member : f.kind === 'deck' ? 1000 : f.kind === 'keel' ? 1001 : f.kind === 'side' ? 1010 + f.member : f.kind === 'cap' ? 200 + 2 * f.member + (z > 0 ? 1 : 0) : 100 + f.member;
     });
     ui.result = null; ui.modes = null; D = null;
     return n0 - (S.supports.length + S.loads.length + S.dloads.length);
@@ -2764,10 +2927,18 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
   function palette() {
     var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    pal = dark ? { dry: [168, 175, 188], wet: [58, 128, 212], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', node: '#e6e8ec' }
-      : { dry: [205, 210, 218], wet: [66, 142, 224], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', node: '#ffffff' };
+    pal = dark ? { dry: [168, 175, 188], wet: [58, 128, 212], inner: [112, 104, 92], bulk: [188, 158, 96], stiff: [226, 204, 150], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', node: '#e6e8ec' }
+      : { dry: [205, 210, 218], wet: [66, 142, 224], inner: [170, 160, 142], bulk: [226, 196, 128], stiff: [112, 90, 52], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', node: '#ffffff' };
   }
-  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, a, id, useT, shade) {
+  /* For a value v + dv*k that must stay at or above e (k = 0, 1, ... along a row): the first (first = 1) or last usable k, one pixel to spare. */
+  function span(v, dv, e, lo, hi, first) {
+    if (lo > hi) return first ? lo : hi;
+    if (dv > 0) { if (first) { var k = Math.ceil((e - v) / dv) - 1; return k > lo ? k : lo; } return hi; }
+    if (dv < 0) { if (!first) { var k2 = Math.floor((e - v) / dv) + 1; return k2 < hi ? k2 : hi; } return lo; }
+    if (v < e) return first ? hi + 1 : lo - 1;
+    return first ? lo : hi;
+  }
+  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, a, id, useT, shade, ka, kb, kc) {
     var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     if (!(area > 1e-9 || area < -1e-9)) return;
     var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
@@ -2775,10 +2946,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     if (minx > maxx || miny > maxy) return;
     if (minx < rx0) rx0 = minx; if (maxx > rx1) rx1 = maxx; if (miny < ry0) ry0 = miny; if (maxy > ry1) ry1 = maxy;
     var inv = 1 / area, d0 = -(cy - by) * inv, d1 = -(ay - cy) * inv, d2 = -d0 - d1, data = img.data, px = minx + 0.5, E = -1e-5;
+    var dk = CL ? d0 * ka + d1 * kb + d2 * kc : 0;
     for (var y = miny; y <= maxy; y++) {
-      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1, o = y * bw + minx;
-      for (var x = minx; x <= maxx; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
+      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1;
+      /* only the pixels of this row that can be inside the triangle (and on the kept side of the plane), one spare pixel each side */
+      var lo = 0, hi = maxx - minx;
+      lo = span(w0, d0, E, lo, hi, 1); hi = span(w0, d0, E, lo, hi, 0); lo = span(w1, d1, E, lo, hi, 1); hi = span(w1, d1, E, lo, hi, 0);
+      lo = span(w2, d2, E, lo, hi, 1); hi = span(w2, d2, E, lo, hi, 0);
+      if (CL) { var kv = -(w0 * ka + w1 * kb + w2 * kc); lo = span(kv, -dk, -CEPS, lo, hi, 1); hi = span(kv, -dk, -CEPS, lo, hi, 0); }
+      if (lo > hi) continue;
+      w0 += d0 * lo; w1 += d1 * lo; w2 = 1 - w0 - w1;
+      var o = y * bw + minx + lo;
+      for (var x = minx + lo, xe = minx + hi; x <= xe; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
         if (w0 < E || w1 < E || w2 < E) continue;
+        if (CL && w0 * ka + w1 * kb + w2 * kc > CEPS) continue;   // beyond the section plane
         var z = w0 * az + w1 * bz + w2 * cz;
         if (z <= zb[o]) continue;
         zb[o] = z; idb[o] = id;
@@ -2789,25 +2970,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       }
     }
   }
-  /* style: 0 plain (blue under water, grey above), 1 ghost of the original shape, 2 coloured by movement */
+  /* style: 0 plain (blue under water, grey above), 1 ghost of the original shape, 2 coloured by movement.
+     With a section plane the hull is open: the inside of its wall is drawn too, in its own colour, with the bulkheads and stiffeners. */
   function raster(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
-    var alpha = S.mesh ? (style === 1 ? 46 : 92) : 255, faces = SK.faces, i, q, n;
+    var alpha = S.mesh && !CL ? (style === 1 ? 46 : 92) : 255, faces = SK.faces, i, q, n;
     for (i = 0; i < faces.length; i++) {
-      var f = faces[i], v = f.v, nx = 0, ny = 0, nz = 0; n = v.length;
+      var f = faces[i], v = f.v, nx = 0, ny = 0, nz = 0, plate = f.kind === 'bulk'; n = v.length;
+      if (plate && !CL) continue;
       for (q = 0; q < n; q++) { var a = 3 * v[q], b = 3 * v[(q + 1) % n]; nx += (W[a + 1] - W[b + 1]) * (W[a + 2] + W[b + 2]); ny += (W[a + 2] - W[b + 2]) * (W[a] + W[b]); nz += (W[a] - W[b]) * (W[a + 1] + W[b + 1]); }
       var nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
-      if (nx * d[0] + ny * d[1] + nz * d[2] <= 0) continue;
-      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), c = style === 1 ? pal.ghost : f.wet ? pal.wet : pal.dry, v0 = v[0];
-      if (style === 1) sh = 0.86 + 0.14 * sh;
-      for (q = 1; q < n - 1; q++) { var v1 = v[q], v2 = v[q + 1]; tri(X[v0], Y[v0], Z[v0], T[v0], X[v1], Y[v1], Z[v1], T[v1], X[v2], Y[v2], Z[v2], T[v2], c[0] * sh, c[1] * sh, c[2] * sh, alpha, f.oid, style === 2, sh); }
+      var back = nx * d[0] + ny * d[1] + nz * d[2] <= 0;
+      if (back && !CL) continue;
+      var lit = (nx * lx + ny * ly + nz * lz) / nl; if (back) lit = -lit;
+      var sh = 0.56 + 0.44 * Math.max(0, lit), c = style === 1 ? pal.ghost : plate ? pal.bulk : back ? pal.inner : f.wet ? pal.wet : pal.dry, v0 = v[0], id = back && !plate ? f.oid | INS : f.oid;
+      if (style === 1) sh = (back || plate ? 0.8 : 0.86) + 0.14 * sh; else if (style === 2 && (back || plate)) sh *= 0.82;
+      for (q = 1; q < n - 1; q++) { var v1 = v[q], v2 = v[q + 1]; tri(X[v0], Y[v0], Z[v0], T[v0], X[v1], Y[v1], Z[v1], T[v1], X[v2], Y[v2], Z[v2], T[v2], c[0] * sh, c[1] * sh, c[2] * sh, alpha, id, style === 2, sh, C[v0], C[v1], C[v2]); }
     }
-    var hw = Math.max(0.8 * rs, GEO.ds / 2 * cam.s * rs), L = SK.lines, cs = style === 1 ? pal.ghost : pal.dry;
+    var L = SK.lines;
     for (i = 0; i < L.length; i++) {
+      var inn = !!L[i].inner; if (inn && !CL) continue;
       var p = L[i].v[0], p2 = L[i].v[1], dx = X[p2] - X[p], dy = Y[p2] - Y[p], dl = Math.sqrt(dx * dx + dy * dy); if (!(dl > 1e-6)) continue;
-      var ox = -dy / dl * hw, oy = dx / dl * hw, id = 300 + L[i].member, zo = 0.5;
-      tri(X[p] + ox, Y[p] + oy, Z[p] + zo, T[p], X[p] - ox, Y[p] - oy, Z[p] + zo, T[p], X[p2] + ox, Y[p2] + oy, Z[p2] + zo, T[p2], cs[0] * 0.9, cs[1] * 0.9, cs[2] * 0.9, alpha, id, style === 2, 0.92);
-      tri(X[p2] + ox, Y[p2] + oy, Z[p2] + zo, T[p2], X[p] - ox, Y[p] - oy, Z[p] + zo, T[p], X[p2] - ox, Y[p2] - oy, Z[p2] + zo, T[p2], cs[0] * 0.9, cs[1] * 0.9, cs[2] * 0.9, alpha, id, style === 2, 0.92);
+      var hw = Math.max((inn ? 0.6 : 0.8) * rs, L[i].w / 2 * cam.s * rs), cs = style === 1 ? pal.ghost : inn ? pal.stiff : pal.dry, k9 = inn ? 1 : 0.9;
+      var ox = -dy / dl * hw, oy = dx / dl * hw, lid = (inn ? 3000 : 300) + L[i].member, zo = inn ? 0 : 0.5, kp = C[p], kq = C[p2];
+      tri(X[p] + ox, Y[p] + oy, Z[p] + zo, T[p], X[p] - ox, Y[p] - oy, Z[p] + zo, T[p], X[p2] + ox, Y[p2] + oy, Z[p2] + zo, T[p2], cs[0] * k9, cs[1] * k9, cs[2] * k9, alpha, lid, style === 2, 0.92, kp, kp, kq);
+      tri(X[p2] + ox, Y[p2] + oy, Z[p2] + zo, T[p2], X[p] - ox, Y[p] - oy, Z[p] + zo, T[p], X[p2] - ox, Y[p2] - oy, Z[p2] + zo, T[p2], cs[0] * k9, cs[1] * k9, cs[2] * k9, alpha, lid, style === 2, 0.92, kq, kp, kq);
     }
   }
   function outline(k) {
@@ -2854,6 +3041,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (more && !paused) draw();
   }
+  function clipText() { return 'Section at ' + AX[S.clip.axis] + ' = ' + trim(S.clip.pos, 2) + ' m'; }
   function sx(v) { return XS[v] / rs; }
   function sy(v) { return YS[v] / rs; }
   function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
@@ -2881,32 +3069,37 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     else if (type === 'hold') both(function () { ctx.beginPath(); ctx.moveTo(x - 15, y); ctx.lineTo(x + 15, y); ctx.moveTo(x - 10, y - 5); ctx.lineTo(x - 15, y); ctx.lineTo(x - 10, y + 5); ctx.moveTo(x + 10, y - 5); ctx.lineTo(x + 15, y); ctx.lineTo(x + 10, y + 5); }, false);
     else if (type === 'water') both(function () { ctx.beginPath(); for (var k = 0; k < 2; k++) { var yy = y + 6 + 6 * k; ctx.moveTo(x - 11, yy); ctx.quadraticCurveTo(x - 7, yy - 5, x - 3.5, yy); ctx.quadraticCurveTo(x, yy + 5, x + 3.5, yy); ctx.quadraticCurveTo(x + 7, yy - 5, x + 11, yy); } }, false);
   }
+  /* true for a node on the side of the section plane that is taken away; its symbols are drawn faint */
+  function cutNode(n) { var c = S.clip, q = M.nodes[n]; return CL && !!q && c.sgn * ((c.axis === 0 ? q.x : c.axis === 1 ? q.y : q.z) - c.pos) > 0.01; }
   function overlays(B, def) {
-    var i, modes = ui.mode === 'modes', pick = ui.mode === 'support' || ui.mode === 'load' || ui.mode === 'erase';
+    var i, FAINT = 0.3, modes = ui.mode === 'modes', pick = ui.mode === 'support' || ui.mode === 'load' || ui.mode === 'erase';
     /* the beam model: axes, rigid links, nodes */
     if (S.mesh || (ui.mode === 'load' && ui.kind === 'q')) {
       ctx.lineCap = 'round'; ctx.setLineDash([]);
-      ctx.strokeStyle = pal.accent; ctx.lineWidth = S.mesh ? 2.2 : 3; ctx.globalAlpha = S.mesh ? 1 : 0.55;
-      SK.axes.forEach(function (a) { ctx.beginPath(); ctx.moveTo(sx(a.v[0]), sy(a.v[0])); ctx.lineTo(sx(a.v[1]), sy(a.v[1])); ctx.lineTo(sx(a.v[2]), sy(a.v[2])); ctx.stroke(); });
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = S.mesh ? 2.2 : 3;
+      SK.axes.forEach(function (a) { ctx.globalAlpha = (S.mesh ? 1 : 0.55) * (CL && a.v.every(function (v) { return C[v] > CEPS; }) ? FAINT : 1); ctx.beginPath(); ctx.moveTo(sx(a.v[0]), sy(a.v[0])); ctx.lineTo(sx(a.v[1]), sy(a.v[1])); ctx.lineTo(sx(a.v[2]), sy(a.v[2])); ctx.stroke(); });
       ctx.globalAlpha = 1;
       if (S.mesh) {
         ctx.strokeStyle = pal.text; ctx.lineWidth = 1.6; ctx.setLineDash([4, 4]);
-        SK.links.forEach(function (l) { ctx.beginPath(); ctx.moveTo(sx(l.v[0]), sy(l.v[0])); ctx.lineTo(sx(l.v[1]), sy(l.v[1])); ctx.stroke(); });
-        ctx.setLineDash([]);
+        SK.links.forEach(function (l) { ctx.globalAlpha = CL && l.v.every(function (v) { return C[v] > CEPS; }) ? FAINT : 1; ctx.beginPath(); ctx.moveTo(sx(l.v[0]), sy(l.v[0])); ctx.lineTo(sx(l.v[1]), sy(l.v[1])); ctx.stroke(); });
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
       }
     }
     if (S.mesh || (pick && !(ui.mode === 'load' && ui.kind === 'q'))) {
       ctx.fillStyle = pal.node; ctx.strokeStyle = S.mesh ? pal.accent : pal.text; ctx.lineWidth = 1.4;
-      for (i = 0; i < SK.nodeV.length; i++) { ctx.beginPath(); ctx.arc(sx(SK.nodeV[i]), sy(SK.nodeV[i]), 3.2, 0, 2 * PI); ctx.fill(); ctx.stroke(); }
+      for (i = 0; i < SK.nodeV.length; i++) { ctx.globalAlpha = cutNode(i) ? FAINT : 1; ctx.beginPath(); ctx.arc(sx(SK.nodeV[i]), sy(SK.nodeV[i]), 3.2, 0, 2 * PI); ctx.fill(); ctx.stroke(); }
+      ctx.globalAlpha = 1;
     }
     if (!modes) {
       /* supports */
-      S.supports.forEach(function (q) { var v = SK.nodeV[keyIx[q.key]]; glyph(q.type, sx(v), sy(v)); });
+      S.supports.forEach(function (q) { var v = SK.nodeV[keyIx[q.key]]; ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1; glyph(q.type, sx(v), sy(v)); });
+      ctx.globalAlpha = 1;
       /* line loads */
       S.dloads.forEach(function (q) {
         var id = memIx[q.member], sd = sdir(B, q.axis, q.val < 0 ? -1 : 1), l = Math.hypot(sd[0], sd[1]), pts = [], mid;
         SK.axes.forEach(function (a) { if (a.member === id) { if (!pts.length) pts.push(a.v[0]); pts.push(a.v[1], a.v[2]); } });
         if (!pts.length) return; mid = pts[pts.length >> 1];
+        ctx.globalAlpha = M.members[id].nodes.every(cutNode) ? FAINT : 1;
         if (l > 0.18) {
           var ux = sd[0] / l * 20, uy = sd[1] / l * 20;
           ctx.strokeStyle = pal.load; ctx.lineWidth = 1.6; ctx.beginPath(); pts.forEach(function (v, k) { if (k) ctx.lineTo(sx(v) - ux, sy(v) - uy); else ctx.moveTo(sx(v) - ux, sy(v) - uy); }); ctx.stroke();
@@ -2914,9 +3107,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
           label(f3(Math.abs(q.val)) + ' kN/m', sx(mid) - ux * 1.7, sy(mid) - uy * 1.7, pal.load);
         } else { pts.forEach(function (v) { ctx.fillStyle = pal.load; ctx.beginPath(); ctx.arc(sx(v), sy(v), 3, 0, 2 * PI); ctx.fill(); }); label(f3(Math.abs(q.val)) + ' kN/m ' + (q.val < 0 ? '−' : '+') + AX[q.axis], sx(mid), sy(mid) - 14, pal.load); }
       });
+      ctx.globalAlpha = 1;
       /* point loads */
       S.loads.forEach(function (q) {
         var v = SK.nodeV[keyIx[q.key]], x = sx(v), y = sy(v), sd = sdir(B, q.axis, q.val < 0 ? -1 : 1), l = Math.hypot(sd[0], sd[1]), txt = f3(Math.abs(q.val)) + ' ' + UNIT[q.kind];
+        ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1;
         if (l < 0.18) {
           ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.6; ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * PI); ctx.stroke();
           ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * PI); ctx.stroke();
@@ -2927,7 +3122,20 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
         if (q.kind === 'M') { arrow(x, y, x + ux * len, y + uy * len, pal.load, true); label(txt, x + ux * (len + 8) + (ux < -0.3 ? -22 : ux > 0.3 ? 22 : 0), y + uy * (len + 10), pal.load); }
         else { arrow(x - ux * len, y - uy * len, x, y, pal.load, false); label(txt, x - ux * (len + 8) + (ux < -0.3 ? 20 : ux > 0.3 ? -20 : 0), y - uy * (len + 10), pal.load); }
       });
-      if (S.gravity) { arrow(18, 14, 18, 36, pal.load, false, 2); label('Steel weight', 30, 25, pal.load, 'left'); }
+      ctx.globalAlpha = 1;
+      if (S.gravity) { arrow(18, 14, 18, 36, pal.load, false, 2); label('Own weight', 30, 25, pal.load, 'left'); }
+    }
+    /* the section plane: its outline round the model, and where it sits */
+    if (CL) {
+      var ca = S.clip.axis, c1 = (ca + 1) % 3, c2 = (ca + 2) % 3, pd = 1.5;
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.4; ctx.setLineDash([6, 5]); ctx.globalAlpha = 0.7; ctx.beginPath();
+      [[BB[c1][0] - pd, BB[c2][0] - pd], [BB[c1][1] + pd, BB[c2][0] - pd], [BB[c1][1] + pd, BB[c2][1] + pd], [BB[c1][0] - pd, BB[c2][1] + pd]].forEach(function (q, k) {
+        var p = [0, 0, 0]; p[ca] = S.clip.pos; p[c1] = q[0]; p[c2] = q[1];
+        var x = cam.ox + cam.s * (p[0] * B.r[0] + p[1] * B.r[1]), y = cam.oy - cam.s * (p[0] * B.u[0] + p[1] * B.u[1] + p[2] * B.u[2]);
+        if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      });
+      ctx.closePath(); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      label(clipText(), cw / 2, 14, pal.accent);
     }
     /* axes in the corner */
     var cx = 30, cy = ch - 30, cols = ['#dc2626', '#16a34a', '#2563eb'];
@@ -2945,18 +3153,30 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   /* ---------- solving and results ---------- */
   function nice(v) { for (var i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] <= v) return STEPS[i]; return STEPS[0]; }
   function modelSize() { return 2 * GEO.R + 2 * GEO.ro; }
+  /* skin points on the outside of a column or pontoon (1), on a strut (2), or neither, like inside plates and axis points (0) */
+  function partVerts() {
+    if (SK.part) return SK.part;
+    var o = new Uint8Array(nV);
+    SK.lines.forEach(function (l) { var m = M.members[l.member]; if (m && m.type === 'strut' && !l.inner) l.v.forEach(function (v) { o[v] = 2; }); });
+    SK.faces.forEach(function (f) { var m = M.members[f.member]; if (m && f.kind !== 'bulk') f.v.forEach(function (v) { o[v] = m.type === 'strut' ? 2 : 1; }); });
+    return (SK.part = o);
+  }
   function setField(rescale) {
     var r = ui.result; if (!r) return;
-    ui.fit = FEM3.rigidFit(M.nodes, r.U);
-    var U = ui.elastic ? ui.fit.U : r.U, i, mx = 0, vx = 0, mn = 0, at = 0, bd = Infinity;
+    var hw = FEM3.hullWeights(M);
+    ui.fit = FEM3.rigidFit(M.nodes, r.U, function (n, i) { return hw[i]; });
+    var U = ui.elastic ? ui.fit.U : r.U, i, mx = 0, vx = 0, mh = 0, vh = 0, ms = 0, mn = 0, at = 0, ah = 0, bd = Infinity, bh = Infinity, pt = partVerts();
     D = FEM3.skinMotion(SK, U);
-    for (i = 0; i < nV; i++) { var m = Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]); T[i] = m; if (m > mx) { mx = m; vx = i; } }
+    for (i = 0; i < nV; i++) {
+      var m = Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]); T[i] = m; if (m > mx) { mx = m; vx = i; }
+      if (pt[i] === 2) { if (m > ms) ms = m; } else if (pt[i] === 1 && m > mh) { mh = m; vh = i; }
+    }
     for (i = 0; i < M.nodes.length; i++) {
-      var q = Math.hypot(U[6 * i], U[6 * i + 1], U[6 * i + 2]), nd = M.nodes[i], d = Math.hypot(nd.x - SK.V[vx][0], nd.y - SK.V[vx][1], nd.z - SK.V[vx][2]);
-      if (q > mn) mn = q; if (d < bd) { bd = d; at = i; }
+      var q = Math.hypot(U[6 * i], U[6 * i + 1], U[6 * i + 2]), nd = M.nodes[i], d = Math.hypot(nd.x - SK.V[vx][0], nd.y - SK.V[vx][1], nd.z - SK.V[vx][2]), dh = Math.hypot(nd.x - SK.V[vh][0], nd.y - SK.V[vh][1], nd.z - SK.V[vh][2]);
+      if (q > mn) mn = q; if (d < bd) { bd = d; at = i; } if (hw[i] > 0 && dh < bh) { bh = dh; ah = i; }
     }
     if (mx > 0) for (i = 0; i < nV; i++) T[i] /= mx;
-    ui.maxShown = mx; ui.maxNodeDisp = mn; ui.maxNode = at;
+    ui.maxShown = mx; ui.maxNodeDisp = mn; ui.maxNode = at; ui.maxHull = mh; ui.maxHullNode = ah; ui.maxStrut = ms;
     var fu = ui.fit.U, me = 0; for (i = 0; i < M.nodes.length; i++) me = Math.max(me, Math.hypot(fu[6 * i], fu[6 * i + 1], fu[6 * i + 2]));
     ui.maxBend = me;
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * modelSize() / mx) : 1;
@@ -2964,12 +3184,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   function replay() { ui.anim = 0; animT0 = clock(); draw(); }
   function hasWater() { return S.supports.some(function (q) { return q.type === 'water'; }); }
   function eulerLen() { return S.opts.rigid ? GEO.R - GEO.rc - GEO.ro : GEO.R; }
-  function eulerLoad() { var L = eulerLen(); return PI * PI * M.E * M.secs[3].Iy / (L * L); }
+  function eulerLoad() { var L = eulerLen(); return PI * PI * (M.secs[3].E || M.E) * M.secs[3].Iy / (L * L); }
+  function yieldOf(m) { return matOf(S.opts.g[gKey(m)]).fy * 1e6; }
   /* signs that the answer is outside what a small-movement, elastic calculation can give */
   function warnings() {
     var r = ui.result, out = [], by = r.memberForces, worst = null;
-    M.members.forEach(function (m) { var q = by[m.id]; if (q && q.sig > YIELD && (!worst || q.sig > by[worst.id].sig)) worst = m; });
-    if (worst) out.push('The stress in ' + lower(worst.name) + ' reaches ' + grp(by[worst.id].sig / 1e6) + ' MPa, above the 355 MPa yield of ordinary structural steel. The elastic answer no longer holds there.');
+    M.members.forEach(function (m) { var q = by[m.id]; if (q && q.sig > yieldOf(m) && (!worst || q.sig / yieldOf(m) > by[worst.id].sig / yieldOf(worst))) worst = m; });
+    if (worst) out.push('The stress in ' + lower(worst.name) + ' reaches ' + grp(by[worst.id].sig / 1e6) + ' MPa, above the ' + trim(yieldOf(worst) / 1e6, 0) + ' MPa yield of its material. The elastic answer no longer holds there.');
     var st = M.members.filter(function (m) { return m.type === 'strut' && by[m.id] && -by[m.id].N > eulerLoad(); });
     if (st.length) out.push(st[0].name + ' carries more than its Euler buckling load, so it would buckle. This calculation does not show that.');
     if (ui.maxBend > modelSize() / 100 || Math.hypot(ui.fit.r[0], ui.fit.r[1], ui.fit.r[2]) > 0.17) out.push('These movements are large for a small-movement calculation. Take the numbers as rough.');
@@ -3000,7 +3221,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   /* share of the motion (weighted by steel mass) that is in the thin struts: near 1 when only the struts swing */
   function strutShare(shape) {
     var w = new Float64Array(M.nodes.length), i, a = 0, b = 0;
-    M.elems.forEach(function (el) { var p = M.nodes[el.a], q = M.nodes[el.b], m = M.secs[el.sec].A * Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) / 2; w[el.a] += m; w[el.b] += m; });
+    M.elems.forEach(function (el) { var p = M.nodes[el.a], q = M.nodes[el.b], m = (M.secs[el.sec].rho || M.rho) * M.secs[el.sec].A * Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) / 2; w[el.a] += m; w[el.b] += m; });
     for (i = 0; i < M.nodes.length; i++) { var e = w[i] * (shape[6 * i] * shape[6 * i] + shape[6 * i + 1] * shape[6 * i + 1] + shape[6 * i + 2] * shape[6 * i + 2]); if (M.nodes[i].key.charAt(0) === 's') a += e; b += e; }
     return b > 0 ? a / b : 0;
   }
@@ -3012,7 +3233,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       try {
         /* the same hull with finer struts; every node on screen is one of its nodes, and the shapes are read off at those */
         var nS0 = 0; M.members.forEach(function (m) { if (m.type === 'strut') nS0 = m.elems.length; });
-        var Mf = nS0 ? FEM3.floater(floaterOpts(MODE_STRUT * nS0)) : M, fix = Object.create(null), from = [];
+        var Mf = nS0 > 1 ? FEM3.floater(floaterOpts(MODE_STRUT * nS0)) : M, fix = Object.create(null), from = [];
         Mf.nodes.forEach(function (n, k) { fix[n.key] = k; });
         M.nodes.forEach(function (n) { var m = Mf !== M && /^s(\d+):(\d+)$/.exec(n.key); from.push(fix[m ? 's' + m[1] + ':' + MODE_STRUT * m[2] : n.key]); });
         r = FEM3.modes({ nodes: Mf.nodes, elems: Mf.elems, secs: Mf.secs, E: Mf.E, G: Mf.G, rho: Mf.rho, supports: [] }, NMODES + 6);   // the six free-body motions come first
@@ -3094,7 +3315,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     for (var i = 0; i < SK.nodeV.length; i++) { if (ok && !ok(i)) continue; var v = SK.nodeV[i], d = (sx(v) - x) * (sx(v) - x) + (sy(v) - y) * (sy(v) - y); if (d < bd) { bd = d; best = i; } }
     return best;
   }
-  function idMember(id) { return id >= 1010 ? id - 1010 : id >= 1000 ? -1 : id >= 300 ? id - 300 : id >= 200 ? (id - 200) >> 1 : id >= 100 ? id - 100 : -1; }
+  function idMember(id) { id &= INS - 1; return id >= 3000 ? id - 3000 : id >= 2000 ? id - 2000 : id >= 1010 ? id - 1010 : id >= 1000 ? -1 : id >= 300 ? id - 300 : id >= 200 ? (id - 200) >> 1 : id >= 100 ? id - 100 : -1; }
   function seenMember(x, y, ok) {
     if (!idb || showing()) return -1;
     var px = Math.round(x * rs), py = Math.round(y * rs), R = Math.round(14 * rs), best = -1, bd = Infinity, strut = -1, sd = Infinity, dx, dy;
@@ -3102,7 +3323,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       var yy = py + dy; if (yy < 0 || yy >= bh) continue;
       for (dx = -R; dx <= R; dx++) {
         var xx = px + dx, d2 = dx * dx + dy * dy; if (xx < 0 || xx >= bw || d2 > R * R) continue;
-        var id = idb[yy * bw + xx]; if (!id) continue;
+        var id = idb[yy * bw + xx] & (INS - 1); if (!id) continue;
         var m = idMember(id); if (m < 0 || (ok && !ok(m))) continue;
         if (id >= 300 && id < 1000) { if (d2 < sd) { sd = d2; strut = m; } } else if (d2 < bd) { bd = d2; best = m; }
       }
@@ -3186,6 +3407,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     $('b3Modes').classList.toggle('on', ui.mode === 'modes');
     ['View', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o3' + n).hidden = n.toLowerCase() !== ui.mode; });
     $('t3Mesh').classList.toggle('on', S.mesh);
+    var cl = S.clip, sl = $('clip3Pos');
+    $('t3Clip').classList.toggle('on', cl.on); $('clip3').hidden = !cl.on || !(ui.mode === 'view' || ui.mode === 'result' || ui.mode === 'modes'); $('h3View').hidden = cl.on;
+    each('[data-ca]', function (b) { b.classList.toggle('on', +b.getAttribute('data-ca') === cl.axis); });
+    sl.min = BB[cl.axis][0]; sl.max = BB[cl.axis][1]; sl.step = 0.25; sl.value = cl.pos; sl.setAttribute('aria-valuetext', clipText());
+    $('h3Clip').hidden = !cl.on || !!M.inner;
     each('[data-s3]', function (b) { b.classList.toggle('on', b.getAttribute('data-s3') === ui.sup); });
     each('[data-k3]', function (b) { b.classList.toggle('on', b.getAttribute('data-k3') === ui.kind); });
     each('[data-d3]', function (b) { var d = b.getAttribute('data-d3'); b.classList.toggle('on', +d.charAt(0) === ui.axis && (d.charAt(1) === '-' ? -1 : 1) === ui.sign); });
@@ -3205,13 +3431,39 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
   function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true; if (paused) { paused = false; draw(); } }
+  function sig3(v) { return String(+v.toPrecision(3)); }
   function massLine() {
     var m = FEM3.steelMass(M) / 1000;
-    $('m3Mass').textContent = 'Steel mass with these values: ' + grp(m) + ' t. Published hull steel mass: 3,914 t.';
+    $('m3Mass').textContent = 'Mass of the hull structure with these values: ' + grp(m) + ' t. Published hull steel mass: 3,914 t.';
+    var gi = 0; GROUPS.forEach(function (q, i) { if (q[0] === ui.grp) gi = i; });
+    var sc = M.secs[gi], one = 0, n = 0, P = FEM3.prep(M), txt;
+    M.members.forEach(function (mb) { if (gKey(mb) !== ui.grp) return; n++; mb.elems.forEach(function (ei) { var p = P[ei]; one += (p.sec.rho || M.rho) * (p.el.mk === undefined ? 1 : p.el.mk) * p.sec.A * p.L; }); });
+    txt = 'Cross-section of ' + GROUPS[gi][2] + ': area ' + sig3(sc.A) + ' m\u00b2' + (sc.aStiff ? ', of which stiffeners ' + sig3(sc.aStiff) + ' m\u00b2' : '') + '; second moment of area ' +
+      (sc.kind === 'box' ? sig3(sc.Iy) + ' m\u2074 for bending up and down and ' + sig3(sc.Iz) + ' m\u2074 sideways' : sig3(sc.Iy) + ' m\u2074') + '.';
+    if (n) txt += ' Mass of ' + GROUPS[gi][2] + ': ' + sig3(one / n / 1000) + ' t' + (sc.vBulk ? ', bulkheads included' : '') + '.';
+    else txt += ' The struts are left out of the model now.';
+    $('m3Sec').textContent = txt;
   }
   function syncSheet() {
-    var o = S.opts; $('in3tH').value = o.tHull; $('in3tS').value = o.tStrut; $('in3E').value = o.E; $('in3G').value = o.G; $('in3Rho').value = o.rho;
-    $('sw3Struts').checked = o.struts; $('sw3Rigid').checked = o.rigid; massLine();
+    var o = S.opts, a = o.g[ui.grp], st = ui.grp === 'st';
+    each('[data-g3]', function (b) { b.classList.toggle('on', b.getAttribute('data-g3') === ui.grp); });
+    $('f3Strut').hidden = !st; $('sel3Strut').value = o.strut; $('in3Inside').hidden = st;
+    $('in3T').value = a.t; $('sel3Mat').value = a.mat; $('own3').hidden = a.mat !== 'own';
+    $('in3E').value = a.E; $('in3G').value = a.G; $('in3Rho').value = a.rho; $('in3Fy').value = a.fy;
+    $('in3NS').value = a.nS; $('in3AS').value = a.aS; $('in3NB').value = a.nB; $('in3TB').value = a.tB;
+    $('sw3Rigid').checked = o.rigid; massLine();
+  }
+  /* the walls, materials and inside parts in one line, for the result sheets */
+  function modelLine() {
+    var o = S.opts, w = GROUPS.map(function (q) { return lower(q[1]) + ' ' + trim(o.g[q[0]].t, 1); }).join(', '), mats = [], ins = [], txt;
+    function matName(a) { return a.mat === 'own' ? 'own values (E ' + trim(a.E, 1) + ' GPa, ' + grp(a.rho) + ' kg/m\u00b3)' : lower(MATS[a.mat].name); }
+    GROUPS.forEach(function (q) { var a = o.g[q[0]]; mats.push(lower(q[1]) + ' ' + matName(a)); if (q[0] !== 'st' && (a.nS || a.nB)) ins.push(lower(q[1]) + ' ' + a.nS + ' stiffeners of ' + trim(a.aS, 1) + ' cm\u00b2 and ' + a.nB + ' bulkheads of ' + trim(a.tB, 1) + ' mm'); });
+    var one = GROUPS.every(function (q) { return matName(o.g[q[0]]) === matName(o.g[GROUPS[0][0]]); });
+    txt = 'Walls in mm: ' + w + '. Material: ' + (one ? matName(o.g[GROUPS[0][0]]) + ' for all members' : mats.join(', ')) + '.';
+    if (ins.length) txt += ' Inside each: ' + ins.join('; ') + '.';
+    if (o.strut !== 'beam') txt += o.strut === 'bar' ? ' The struts are bars with pinned ends.' : ' The struts are left out.';
+    if (!o.rigid) txt += ' No rigid joints inside the columns.';
+    return txt;
   }
   function pct(a, b) { return Math.round(100 * a / b) + '%'; }
   function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
@@ -3219,8 +3471,14 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   function details() {
     var r = ui.result, fit = ui.fit, h = '', by = r.memberForces, nd = M.nodes[ui.maxNode];
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
-    h += '<p>' + (ui.elastic ? 'Largest bending movement of the hull' : 'Largest movement') + '</p><div class="big">' + f3(ui.maxShown * 1e3) + ' mm</div>';
-    h += '<p>on the hull surface near ' + lower(nd.name) + (ui.elastic ? ', measured from where that point would be if the hull had moved as one rigid body (the best fit over all points of the model)' : '') + '. On the beam axes the largest is ' + f3(ui.maxNodeDisp * 1e3) + ' mm. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    if (ui.elastic) {
+      h += '<p>Largest bending movement of the columns and pontoons</p><div class="big">' + f3(ui.maxHull * 1e3) + ' mm</div>';
+      h += '<p>on the hull surface near ' + lower(M.nodes[ui.maxHullNode].name) + ', measured from where that point would be if the hull had moved as one rigid body. That rigid motion is the best fit over the columns and pontoons, each point counted by the length of hull it stands for, so it does not depend on how the struts are modelled. ' +
+        (S.opts.strut === 'off' ? '' : 'Measured the same way, the struts move up to ' + f3(ui.maxStrut * 1e3) + ' mm. ') + 'On the beam axes the largest is ' + f3(ui.maxNodeDisp * 1e3) + ' mm. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    } else {
+      h += '<p>Largest movement</p><div class="big">' + f3(ui.maxShown * 1e3) + ' mm</div>';
+      h += '<p>on the hull surface near ' + lower(nd.name) + '. On the beam axes the largest is ' + f3(ui.maxNodeDisp * 1e3) + ' mm. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    }
     if (ui.elastic) {
       var tb = M.nodes[keyIx[TOWER]], cr = cross(fit.r, [tb.x - fit.c[0], tb.y - fit.c[1], tb.z - fit.c[2]]), mv = [fit.t[0] + cr[0], fit.t[1] + cr[1], fit.t[2] + cr[2]];
       var tilt = Math.hypot(fit.r[0], fit.r[1]) * 180 / PI;
@@ -3229,11 +3487,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     }
     h += '<h3>Members</h3><table><tr><th>Member</th><th>Axial MN</th><th>Bending MN·m</th><th>Stress MPa</th></tr>';
     M.members.forEach(function (m) { var q = by[m.id]; h += '<tr><td>' + m.name + '</td><td>' + z3(q.N / 1e6) + '</td><td>' + z3(q.M / 1e6) + '</td><td>' + z3(q.sig / 1e6) + '</td></tr>'; });
-    h += '</table><p>Axial: plus is tension. Bending is the largest moment along the member. Stress is the nominal beam stress from axial force and bending with the wall thickness in the model settings; it leaves out local plate bending, stiffeners and joint hot spots.</p>';
+    h += '</table><p>Axial: plus is tension. Bending is the largest moment along the member. Stress is the nominal beam stress from axial force and bending with the wall and stiffeners in the model settings; it leaves out local plate bending and joint hot spots.' + (S.opts.strut === 'bar' ? ' A strut that is a bar bends only under a load across it, such as its own weight, like a beam on two pins.' : '') + '</p>';
     var st = M.members.filter(function (m) { return m.type === 'strut' && by[m.id].N < 0; });
     if (st.length) {
       var pcr = eulerLoad();
-      h += '<h3>Struts in compression</h3><p>' + st.map(function (m) { return m.name + ' carries ' + f3(-by[m.id].N / 1e6) + ' MN, ' + pct(-by[m.id].N, pcr) + ' of its Euler buckling load'; }).join('. ') + '. Euler load of one strut with pinned ends over ' + trim(eulerLen(), 1) + ' m: ' + f3(pcr / 1e6) + ' MN for the assumed ' + trim(S.opts.tStrut, 1) + ' mm wall.</p>';
+      h += '<h3>Struts in compression</h3><p>' + st.map(function (m) { return m.name + ' carries ' + f3(-by[m.id].N / 1e6) + ' MN, ' + pct(-by[m.id].N, pcr) + ' of its Euler buckling load'; }).join('. ') + '. Euler load of one strut with pinned ends over ' + trim(eulerLen(), 1) + ' m: ' + f3(pcr / 1e6) + ' MN for the ' + trim(S.opts.g.st.t, 1) + ' mm wall in the model settings.</p>';
     }
     h += '<h3>Support reactions</h3><table><tr><th>Support</th><th>X MN</th><th>Y MN</th><th>Z MN</th></tr>';
     function who(q) { return M.nodes[q.n].name + '<br><span style="color:var(--muted);font-size:12.5px">' + S.supports.filter(function (x) { return keyIx[x.key] === q.n; }).map(function (x) { return SUP[x.type].name; }).join(' + ') + '</span>'; }
@@ -3246,21 +3504,21 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       mom.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + z3(q.r[3] / 1e6) + '</td><td>' + z3(q.r[4] / 1e6) + '</td><td>' + z3(q.r[5] / 1e6) + '</td></tr>'; });
       h += '</table>';
     }
-    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes, ' + r.nElems + ' beam elements, ' + r.nFree + ' unknowns. Hull wall ' + trim(S.opts.tHull, 1) + ' mm, strut wall ' + trim(S.opts.tStrut, 1) + ' mm, E ' + trim(S.opts.E, 1) + ' GPa' + (S.opts.struts ? '' : ', struts left out') + (S.opts.rigid ? '' : ', no rigid joints inside the columns') + '.</p>';
+    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes, ' + r.nElems + ' elements, ' + r.nFree + ' unknowns. ' + modelLine() + '</p>';
     h += LIMITS;
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Results';
   }
   function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures
   function modeDetails() {
-    var h = '<p>Vibration modes of the steel hull alone, free in the air. Tap a row to watch that mode.</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
+    var h = '<p>Vibration modes of the hull structure alone, free in the air. Tap a row to watch that mode.</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
     ui.modes.list.forEach(function (q, i) { h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mi3="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td><td>' + f3(1 / q.f) + '</td><td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mm / ui.modes.mass) + ' %</td><td>' + (q.local ? 'Struts' : 'Hull') + '</td></tr>'; });
-    h += '</table><p><b>Peak</b> is the largest movement anywhere on the hull surface once the mode shape is scaled to unit modal mass (&phi;&#7488;M&phi; = 1, where M also holds the turning inertia of the members), the scaling FE programs usually report. The color scale runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the steel mass. A mode has no size of its own, so neither value is a deflection.</p>';
-    h += '<p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms; any mix of such a pair is a mode too, so the peak and modal mass of a pair can differ from another program\u2019s. In a mode marked Struts, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the assumed strut wall.</p>';
-    h += '<p>Mass in the model: ' + grp(ui.modes.mass / 1000) + ' t of steel, with no ballast, tower, turbine or water moving with the hull. In the water all of those add mass, so the real frequencies are lower than these.</p>';
+    h += '</table><p><b>Peak</b> is the largest movement anywhere on the hull surface once the mode shape is scaled to unit modal mass (&phi;&#7488;M&phi; = 1, where M also holds the turning inertia of the members), the scaling FE programs usually report. The color scale runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the mass of the hull structure. A mode has no size of its own, so neither value is a deflection.</p>';
+    h += '<p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms; any mix of such a pair is a mode too, so the peak and modal mass of a pair can differ from another program\u2019s. In a mode marked Struts, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the strut wall in the model settings.' + (S.opts.strut === 'bar' ? ' Struts that are bars have no bending of their own, so there are no such modes now.' : '') + '</p>';
+    h += '<p>Mass in the model: ' + grp(ui.modes.mass / 1000) + ' t for the hull structure alone, with no ballast, tower, turbine or water moving with the hull. In the water all of those add mass, so the real frequencies are lower than these.</p>';
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Vibration modes';
   }
   var LIMITS = '<h3>What this model can and cannot show</h3><p>It shows how the hull works as a frame: which members carry a load, how the forces split between pontoons and struts, how much the whole hull bends, and what changes when you alter a wall thickness or leave the struts out.</p>' +
-    '<p>It cannot show plate stresses, stiffeners or bulkheads, stress peaks at the joints, buckling of plates or shells, fatigue, wave and water pressure loads, ballast, or motions in waves. The tilt on water springs is rough and is not the real floating stability. For those you need a shell model and a hydrodynamic analysis.</p>';
+    '<p>Stiffeners count only as extra area spread round the wall, and bulkheads only as mass spread along their member. It cannot show plate stresses, what stiffeners and bulkheads do locally, stress peaks at the joints, buckling of plates or shells, fatigue, wave and water pressure loads, ballast, or motions in waves. The tilt on water springs is rough and is not the real floating stability. For those you need a shell model and a hydrodynamic analysis.</p>';
 
   /* ---------- page ---------- */
   var ICON = {
@@ -3283,11 +3541,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     add(document.body, '<div id="toast3" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-d3="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-d3="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
     add(app, '<section id="opts3">' +
-      '<div id="o3View" class="orow"><span class="hint">Drag to turn. Two fingers to move and zoom.</span><button id="t3Mesh" class="chip">Beam model</button><button id="b3Cases" class="chip">Cases and values</button></div>' +
+      '<div id="o3View" class="orow"><span class="hint" id="h3View">Drag to turn. Two fingers to move and zoom.</span><button id="t3Mesh" class="chip">Beam model</button><button id="t3Clip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="b3Cases" class="chip">Cases and values</button></div>' +
+      '<div id="clip3" class="crow" hidden><div class="seg" role="group" aria-label="The plane cuts across this axis"><button data-ca="0">X</button><button data-ca="1">Y</button><button data-ca="2">Z</button></div>' +
+      '<button id="b3Flip" class="chip" aria-label="Show the other side of the cut">Flip</button>' +
+      '<div class="cpos"><button id="b3ClipDn" class="cstep" aria-label="Move the plane back 0.25 m">&#8722;</button><input id="clip3Pos" type="range" aria-label="Where the section plane sits"><button id="b3ClipUp" class="cstep" aria-label="Move the plane on 0.25 m">+</button></div>' +
+      '<span class="hint" id="h3Clip" hidden>The hull is empty inside. Add stiffeners and bulkheads in Cases and values.</span></div>' +
       '<div id="o3Support" class="orow" hidden><button class="chip" data-s3="pin">Fixed (pin)</button><button class="chip" data-s3="clamp">Clamp</button><button class="chip" data-s3="roller">Roller</button><button class="chip" data-s3="hold">Sideways hold</button><button class="chip" data-s3="water">Water spring</button></div>' +
       '<div id="o3Load" class="orow" hidden><div class="seg"><button data-k3="F">Force</button><button data-k3="M">Moment</button><button data-k3="q">Line</button></div>' +
       '<label class="val"><input id="load3Val" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="load3Unit">MN</span></label>' +
-      '<div class="dirs">' + dirs + '</div><button id="t3Grav" class="chip">Steel weight</button><span class="hint" id="h3Load"></span></div>' +
+      '<div class="dirs">' + dirs + '</div><button id="t3Grav" class="chip">Own weight</button><span class="hint" id="h3Load"></span></div>' +
       '<div id="o3Erase" class="orow" hidden><span class="hint">Tap a support or a load to remove it.</span><button id="b3ClearAll" class="chip">Remove all</button></div>' +
       '<div id="o3Result" class="orow" hidden><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="b3Details" class="chip">Details</button></div>' +
@@ -3301,13 +3563,22 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
       '<h3>Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case.</p>' +
-      '<h3>Values you can change</h3>' +
-      '<label class="field"><span class="name3">Hull wall thickness' + A + '</span><input id="in3tH" type="number" inputmode="decimal" step="any" min="0"><span class="u">mm</span></label>' +
-      '<label class="field"><span class="name3">Strut wall thickness' + A + '</span><input id="in3tS" type="number" inputmode="decimal" step="any" min="0"><span class="u">mm</span></label>' +
-      '<label class="field"><span class="name3">Elastic modulus E' + A + '</span><input id="in3E" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>' +
-      '<label class="field"><span class="name3">Shear modulus G' + A + '</span><input id="in3G" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>' +
-      '<label class="field"><span class="name3">Steel density' + A + '</span><input id="in3Rho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>' +
-      '<label class="switch"><span>Struts in the model</span><input id="sw3Struts" type="checkbox"></label>' +
+      '<h3>Members and what is inside them</h3>' +
+      '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
+      '<label class="field" id="f3Strut"><span class="name3">Struts work as</span><select id="sel3Strut"><option value="beam">Beams</option><option value="bar">Bars</option><option value="off">Left out</option></select></label>' +
+      '<label class="field"><span class="name3">Wall thickness' + A + '</span><input id="in3T" type="number" inputmode="decimal" step="any" min="0"><span class="u">mm</span></label>' +
+      '<label class="field"><span class="name3">Material' + A + '</span><select id="sel3Mat">' + Object.keys(MATS).map(function (k) { return '<option value="' + k + '">' + MATS[k].name + '</option>'; }).join('') + '<option value="own">Own values</option></select></label>' +
+      '<div id="own3" hidden><label class="field"><span class="name3">Elastic modulus E</span><input id="in3E" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>' +
+      '<label class="field"><span class="name3">Shear modulus G</span><input id="in3G" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>' +
+      '<label class="field"><span class="name3">Density</span><input id="in3Rho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>' +
+      '<label class="field"><span class="name3">Yield strength</span><input id="in3Fy" type="number" inputmode="decimal" step="any" min="0"><span class="u">MPa</span></label></div>' +
+      '<div id="in3Inside"><label class="field"><span class="name3">Stiffeners along each one' + A + '</span><input id="in3NS" type="number" inputmode="numeric" step="1" min="0"><span class="u"></span></label>' +
+      '<label class="field"><span class="name3">Area of one stiffener</span><input id="in3AS" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&sup2;</span></label>' +
+      '<label class="field"><span class="name3">Bulkheads across each one' + A + '</span><input id="in3NB" type="number" inputmode="numeric" step="1" min="0"><span class="u"></span></label>' +
+      '<label class="field"><span class="name3">Bulkhead thickness</span><input id="in3TB" type="number" inputmode="decimal" step="any" min="0"><span class="u">mm</span></label></div>' +
+      '<p id="m3Sec"></p>' +
+      '<div class="btnrow"><button class="btn" id="b3Example">Example stiffeners and bulkheads</button></div>' +
+      '<p>The published shape is the outer hull only, so the inside starts empty and the 50 mm wall stands in for plates and stiffeners together. The example puts ' + EXAMPLE.t + ' mm walls, ' + EXAMPLE.nS + ' stiffeners of ' + EXAMPLE.aS + ' cm&sup2; and ' + EXAMPLE.nB + ' bulkheads of ' + EXAMPLE.tB + ' mm in every column and pontoon, for about the same mass of steel. It is a made-up layout to try, not the real design. Its members bend about a sixth more easily and twist about 40% more easily than with the plain 50 mm wall, because stiffeners add nothing to the twisting or shear stiffness. Switch on Section in the View tools to look inside.</p>' +
       '<label class="switch"><span>Rigid joints inside the columns' + A + '</span><input id="sw3Rigid" type="checkbox"></label>' +
       '<p id="m3Mass"></p><button class="btn" id="b3Reset">Back to the starting values</button>' +
       '<h3>Where the values come from</h3><ul class="l3">' +
@@ -3316,11 +3587,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       '<li>Check' + P + ': the volume under water from this shape is 20,206 m&sup3;, the same as in the report.</li>' +
       '<li>Hull wall 50 mm' + A + ': the report gives no plate thickness. 50 mm is the wall in the public RAFT model of this floater. It stands for plates and stiffeners together and gives 3,958 t of steel against 3,914 t published. The real hull is probably somewhat less stiff.</li>' +
       '<li>Strut wall 25 mm' + A + ': the report gives none. Change it to see what it does.</li>' +
+      '<li>Stiffeners and bulkheads' + A + ': the report shows none, so both start at 0. If you add them, thin the wall too, or the steel is counted twice. A stiffener counts as extra area spread evenly round the wall, with its own centre 0.2 m inside it, so it adds to the area and to the bending stiffness, but not to the twisting or shear stiffness. A bulkhead counts as mass only, spread along its member. The inside is drawn as a sketch: stiffeners as lines just inside the wall and bulkheads evenly spaced.</li>' +
+      '<li>Aluminium 5083' + A + ': E 70 GPa, G 26.3 GPa, 2,660 kg/m&sup3; and yield 215 MPa are typical handbook values for H116 or H321 plate away from welds. Beside a weld, or in the soft O temper, the yield is about 125 MPa. Steel S355 has a nominal yield of 355 MPa up to 16 mm plate, falling to 335 MPa for plate 40 to 63 mm thick, such as the 50 mm wall. Set your own yield under Own values if it matters. The yield only sets when a stress gets a warning.</li>' +
       '<li>Steel E 200 GPa, G 79.3 GPa, 7,850 kg/m&sup3;' + A + ': the report gives these for the tower steel; the hull steel is taken as the same.</li>' +
       '<li>Thrust 2.5 MN' + A + ': worked out from the published thrust coefficient 0.804 at 10.59 m/s on the 240 m rotor, with air at 1.225 kg/m&sup3;. Its moment is that force 135 m above the tower base (hub height 150 m' + P + ').</li>' +
       '<li>Water springs' + A + ': each column is held up by the weight of sea water (1,025 kg/m&sup3;) on its waterline area: 0.79 MN/m for the centre column and 1.23 MN/m for an outer one, acting on the bottom of the column. That is only part of a floater’s real stability, so the tilt is rough.</li>' +
       '<li>Tower and turbine weigh 22.1 MN' + P + ' (1,263 t and 991 t). Add it as a force along &minus;Z on the top of the centre column if you want it.</li></ul>' +
-      '<h3>What the model assumes</h3><p>Each member is one line of beam elements with bending, shear, axial and twisting stiffness (Timoshenko beams), small movements, elastic steel. Members join rigidly. Inside a column the pontoon and strut ends are tied to the column axis by rigid links, which you can switch off. Lengths in metres, forces in MN, line loads in kN/m, movements in mm. Z points up, X from column 1 towards the centre.</p>' +
+      '<h3>What the model assumes</h3><p>Each member is one line of beam elements with bending, shear, axial and twisting stiffness (Timoshenko beams), small movements, elastic material. Members join rigidly. Inside a column the pontoon and strut ends are tied to the column axis by rigid links, which you can switch off. Struts set to Bars have pinned ends and carry force along their length only. Lengths in metres, forces in MN, line loads in kN/m, movements in mm. Z points up, X from column 1 towards the centre.</p>' +
       LIMITS + '</div>' +
       '<div id="details3" class="sheet" hidden><div class="head"><h2 id="det3Title">Results</h2><button class="btn" data-x3>Done</button></div><div id="det3Body"></div></div>');
     var exRow = document.querySelector('#menu .btnrow');
@@ -3337,10 +3610,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   function custom() { var cur = setupKey(S); return !Object.keys(CASES).some(function (id) { var t = { supports: [], loads: [], dloads: [], gravity: false }; setCase(t, id); return setupKey(t) === cur; }); }
   /* a value of the model changed: rebuild it, say what went with it, and solve again if a result was on screen */
   function rebuilt() {
-    var was = ui.mode === 'result' && !!ui.result, lost = remodel();
-    massLine(); changed();
-    if (lost > 0) toast(lost + (lost === 1 ? ' support or load on the struts was' : ' supports or loads on the struts were') + ' removed with them.', 'warn', 5000);
-    if (was) solve();
+    var was = ui.mode === 'result' && !!ui.result, hadModes = ui.mode === 'modes' && !!ui.modes, lost = remodel(), msg = [];
+    massLine(); changed();   // changed() also brings the section controls up to date
+    if (was) solve();         // after the solve, so its own notice does not hide the one below
+    if (lost > 0) msg.push(lost + (lost === 1 ? ' support or load on the struts was' : ' supports or loads on the struts were') + (S.opts.strut === 'bar' ? ' removed: a bar has no points along it.' : ' removed with them.'));
+    if (hadModes) msg.push('The modes were for the old values, so they are closed. Open Modes again to work them out.');
+    if (msg.length) toast(msg.join(' ') + (was && warnings().length ? ' The result has a warning: see Details.' : ''), 'warn', 6000);
   }
   function bind() {
     cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
@@ -3392,20 +3667,50 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       if (custom() && !again(b, 'Tap again to replace yours')) return;
       setCase(S, id); remodel(); closeSheets(); ui.mode = 'view'; changed(); toast(id === 'empty' ? 'Supports and loads cleared.' : CASES[id].name + ' is set up. Press Solve.');
     }); });
-    [['in3tH', 'tHull', 5, 500], ['in3tS', 'tStrut', 3, 400], ['in3E', 'E', 1, 1000], ['in3G', 'G', 0.3, 500], ['in3Rho', 'rho', 100, 20000]].forEach(function (q) {
+    /* the section plane */
+    $('t3Clip').addEventListener('click', function () {
+      var c = S.clip; c.on = !c.on;
+      if (c.on) c.sgn = basis().d[c.axis] >= 0 ? 1 : -1;   // the half towards you is taken away
+      setClip(); save(); sync(); draw(); resizeSoon();
+    });
+    each('[data-ca]', function (b) { b.addEventListener('click', function () {
+      var c = S.clip, a = +b.getAttribute('data-ca'); if (a === c.axis) return;
+      c.axis = a; c.pos = clamp(a === 2 ? -10 : 0, BB[a][0], BB[a][1]); c.sgn = basis().d[a] >= 0 ? 1 : -1;
+      setClip(); save(); sync(); draw();
+    }); });
+    $('clip3Pos').addEventListener('input', function () { var v = parseFloat(this.value); if (!isFinite(v)) return; S.clip.pos = v; setClip(); this.setAttribute('aria-valuetext', clipText()); draw(); saveSoon(); });
+    [['b3ClipDn', -1], ['b3ClipUp', 1]].forEach(function (p) { $(p[0]).addEventListener('click', function () {
+      var c = S.clip, lo = BB[c.axis][0], hi = BB[c.axis][1], v = Math.round((c.pos + 0.25 * p[1]) * 4) / 4;
+      c.pos = Math.max(lo, Math.min(hi, v)); setClip(); sync(); save(); draw();
+    }); });
+    $('b3Flip').addEventListener('click', function () { S.clip.sgn = -S.clip.sgn; setClip(); save(); draw(); });
+    /* the values of one group of members */
+    each('[data-g3]', function (b) { b.addEventListener('click', function () { ui.grp = b.getAttribute('data-g3'); syncSheet(); }); });
+    [['in3T', 't'], ['in3E', 'E'], ['in3G', 'G'], ['in3Rho', 'rho'], ['in3Fy', 'fy'], ['in3NS', 'nS'], ['in3AS', 'aS'], ['in3NB', 'nB'], ['in3TB', 'tB']].forEach(function (q) {
       $(q[0]).addEventListener('change', function () {
-        var v = parseFloat(this.value);
-        if (!(isFinite(v) && v >= q[2] && v <= q[3])) { this.value = S.opts[q[1]]; toast('Enter a value between ' + q[2] + ' and ' + grp(q[3]) + '.', 'warn'); return; }
-        if (q[1] === 'G' && !gOk(S.opts.E, v)) { this.value = S.opts.G; toast('For a real material G lies between E/3 and E/2: here ' + trim(S.opts.E / 3, 1) + ' to ' + trim(S.opts.E / 2, 1) + ' GPa.', 'warn', 6000); return; }
-        S.opts[q[1]] = v;
-        if (q[1] === 'E' && !gOk(v, S.opts.G)) { S.opts.G = gFor(v); $('in3G').value = S.opts.G; toast('G is set to ' + S.opts.G + ' GPa to go with this E.'); }
+        var a = S.opts.g[ui.grp], k = q[1], lim = k === 't' && ui.grp === 'st' ? LIM.tSt : LIM[k], whole = k === 'nS' || k === 'nB', v = parseFloat(this.value);
+        if (!(isFinite(v) && v >= lim[0] && v <= lim[1]) || (whole && v !== Math.round(v))) { this.value = a[k]; toast('Enter a ' + (whole ? 'whole number' : 'value') + ' between ' + lim[0] + ' and ' + grp(lim[1]) + '.', 'warn'); return; }
+        if (k === 'nS' && v > 0 && v < 3) { this.value = a[k]; toast('Use 0, or 3 or more stiffeners. The calculation spreads them evenly round the wall, which one or two cannot be.', 'warn', 6000); return; }
+        if (k === 'G' && !gOk(a.E, v)) { this.value = a.G; toast('For a real material G lies between E/3 and E/2: here ' + trim(a.E / 3, 1) + ' to ' + trim(a.E / 2, 1) + ' GPa.', 'warn', 6000); return; }
+        a[k] = v;
+        if (k === 'E' && !gOk(v, a.G)) { a.G = gFor(v); $('in3G').value = a.G; toast('G is set to ' + a.G + ' GPa to go with this E.'); }
+        if (k === 'fy') { save(); return; }   // the yield only sets when a stress gets its warning
         rebuilt();
       });
       $(q[0]).addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
     });
-    $('sw3Struts').addEventListener('change', function () { S.opts.struts = this.checked; rebuilt(); });
+    $('sel3Mat').addEventListener('change', function () {
+      var a = S.opts.g[ui.grp], was = matOf(a);
+      if (this.value === 'own' && a.mat !== 'own') { a.E = was.E; a.G = was.G; a.rho = was.rho; a.fy = was.fy; }   // own values start from the material that was chosen
+      a.mat = this.value === 'own' || has(MATS, this.value) ? this.value : 'steel'; syncSheet(); rebuilt();
+    });
+    $('sel3Strut').addEventListener('change', function () { S.opts.strut = this.value === 'bar' || this.value === 'off' ? this.value : 'beam'; rebuilt(); });
+    $('b3Example').addEventListener('click', function () {
+      ['cc', 'oc', 'pon'].forEach(function (k) { var a = S.opts.g[k]; a.t = EXAMPLE.t; a.nS = EXAMPLE.nS; a.aS = EXAMPLE.aS; a.nB = EXAMPLE.nB; a.tB = EXAMPLE.tB; });
+      syncSheet(); rebuilt(); toast('Example layout set in every column and pontoon. Switch on Section in the View tools to look inside.', '', 6000);
+    });
     $('sw3Rigid').addEventListener('change', function () { S.opts.rigid = this.checked; rebuilt(); });
-    $('b3Reset').addEventListener('click', function () { S.opts = defaults().opts; syncSheet(); rebuilt(); toast('Starting values are back.'); });
+    $('b3Reset').addEventListener('click', function () { S.opts = opts0(); syncSheet(); rebuilt(); toast('Starting values are back.'); });
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(stage);
     if (window.matchMedia) {
@@ -3452,7 +3757,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { if (window.console) console.error(err); }
   window.FEMSketch3D = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, solve: solve, setMode: setMode, tap: tap, fit: fitView, draw: frame, runModes: runModes,
-    model: function () { return M; }, skin: function () { return SK; }, screen: function (v) { return [sx(v), sy(v)]; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, FEM3: FEM3 };
+    model: function () { return M; }, skin: function () { return SK; }, setClip: function (c) { for (var k in c) if (has(S.clip, k)) S.clip[k] = c[k]; setClip(); sync(); }, clipValues: function () { return C; }, box: function () { return BB; }, MATS: MATS, EXAMPLE: EXAMPLE, screen: function (v) { return [sx(v), sy(v)]; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, FEM3: FEM3 };
 })();
 
 </script>

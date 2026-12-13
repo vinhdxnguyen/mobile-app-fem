@@ -258,5 +258,111 @@ var E = 200e9, G = 79.3e9;
   close('stocky pinned-pinned tube, first frequency with shear and rotary inertia', r.modes[0].f, ref, 2e-3);
 })();
 
+/* 11. bars: force along the length only, pinned ends */
+(function () {
+  /* two bars to an apex with a load on it */
+  var s = F.tube(0.3, 0.01), P = 5e4, h = 3, b = 2, L = Math.hypot(b, h), sn = h / L;
+  var m = { nodes: [{ x: -b, y: 0, z: 0 }, { x: b, y: 0, z: 0 }, { x: 0, y: 0, z: h }], elems: [{ a: 0, b: 2, sec: 0, member: 0, bar: true }, { a: 1, b: 2, sec: 0, member: 1, bar: true }], secs: [s], E: E, G: G, rho: 7850,
+    supports: [{ n: 0, fix: CL }, { n: 1, fix: CL }, { n: 2, fix: [0, 1, 0, 1, 1, 1] }], loads: [{ n: 2, f: [0, 0, -P, 0, 0, 0] }] };
+  var r = F.solve(m); if (!r.ok) throw new Error(r.msg);
+  close('two-bar truss, apex goes down by P L / (2 E A sin²)', -r.U[14], P * L / (2 * E * s.A * sn * sn));
+  close('two-bar truss, bar force P / (2 sin)', r.memberForces[0].N, -P / (2 * sn));
+  ok('two-bar truss, no bending in a bar', Math.abs(r.memberForces[0].M) < 1e-9 * P && Math.abs(r.memberForces[1].M) < 1e-9 * P);
+  close('two-bar truss, stress is force over area', r.memberForces[1].sig, P / (2 * sn) / s.A);
+  /* a bar on its side under a load across it: carried to the ends like a beam on two pins */
+  var w = 3e3, Lb = 8, m2 = { nodes: [{ x: 0, y: 0, z: 0 }, { x: Lb, y: 0, z: 0 }], elems: [{ a: 0, b: 1, sec: 0, member: 0, bar: true }], secs: [s], E: E, G: G, rho: 7850, supports: [{ n: 0, fix: CL }, { n: 1, fix: CL }], loads: [], dloads: [{ member: 0, w: [0, 0, -w] }] };
+  var r2 = F.solve(m2); if (!r2.ok) throw new Error(r2.msg);
+  close('bar under a load across it, moment at the middle w L² / 8', r2.memberForces[0].M, w * Lb * Lb / 8);
+  close('bar under a load across it, the ends carry w L', r2.sums.r[2], w * Lb);
+  ok('bar under a load across it, no fixing moments at the ends', Math.abs(r2.reactions[0].r[4]) < 1e-6 && Math.abs(r2.reactions[1].r[4]) < 1e-6);
+  close('bar under a load across it, stress from the moment', r2.memberForces[0].sig, w * Lb * Lb / 8 * 0.15 / s.Iy);
+  /* a row of bars held at one end: the first frequency along its length is sqrt(E / rho) / 4L */
+  var n = 16, Lr = 10, nodes = [], elems = [], sup = [{ n: 0, fix: CL }], i;
+  for (i = 0; i <= n; i++) nodes.push({ x: Lr * i / n, y: 0, z: 0 });
+  for (i = 0; i < n; i++) { elems.push({ a: i, b: i + 1, sec: 0, member: 0, bar: true }); sup.push({ n: i + 1, fix: [0, 1, 1, 1, 1, 1] }); }
+  var mr = F.modes({ nodes: nodes, elems: elems, secs: [s], E: E, G: G, rho: 7850, supports: sup }, 3);
+  close('row of bars, first frequency along the length', mr.modes[0].f, Math.sqrt(E / 7850) / (4 * Lr), 1e-3);
+  close('row of bars, mass', mr.mass, 7850 * s.A * Lr);
+})();
+
+/* 12. the floater's members: walls, materials, stiffeners, bulkheads, struts as bars */
+(function () {
+  var f0 = F.floater(), g0 = { cc: { t: 0.05 }, oc: { t: 0.05 }, pon: { t: 0.05 }, st: { t: 0.025 } }, fg = F.floater({ g: g0 }), i, same = true;
+  for (i = 0; i < 4; i++) ['A', 'Iy', 'Iz', 'J', 'Asy', 'Asz'].forEach(function (k) { if (f0.secs[i][k] !== fg.secs[i][k]) same = false; });
+  ok('the same walls given per group give the same sections', same && fg.inner === null && f0.inner === null && F.steelMass(fg) === F.steelMass(f0) && fg.elems.length === 51);
+  var f1 = F.floater({ g: { oc: { t: 0.03 } } });
+  ok('a wall for one group changes that group only', f1.secs[1].A < f0.secs[1].A && f1.secs[0].A === f0.secs[0].A && f1.secs[2].A === f0.secs[2].A && f1.secs[3].A === f0.secs[3].A);
+  /* stiffeners spread round the wall */
+  var tb = F.tube(10, 0.03), A0 = tb.A, I0 = tb.Iy, J0 = tb.J, As0 = tb.Asy, nS = 24, aS = 0.02, rr = 5 - 0.03 - F.STIFF_IN, sum = 0, k;
+  F.stiffen(tb, nS, aS);
+  for (k = 0; k < nS; k++) sum += aS * Math.pow(rr * Math.sin(2 * PI * k / nS), 2);
+  close('stiffeners in a tube: area', tb.A - A0, nS * aS);
+  close('stiffeners in a tube: second moment equals the sum over the stiffeners', tb.Iy - I0, sum);
+  ok('stiffeners in a tube: both axes alike, twist and shear areas unchanged', Math.abs(tb.Iz - tb.Iy) < 1e-12 && tb.J === J0 && tb.Asy === As0 && Math.abs(tb.aStiff - nS * aS) < 1e-15);
+  var bx = F.box(12.5, 7, 0.03), Iy0 = bx.Iy, Iz0 = bx.Iz, bb = 12.5 - 2 * (0.03 + F.STIFF_IN), hh = 7 - 2 * (0.03 + F.STIFF_IN), per = 2 * (bb + hh), lam = 40 * 0.015 / per, N = 200000, sy = 0, sz = 0;
+  F.stiffen(bx, 40, 0.015);
+  for (k = 0; k < N; k++) {   // walk round the line the stiffeners sit on
+    var d = (k + 0.5) / N * per, y, z;
+    if (d < bb) { y = -bb / 2 + d; z = -hh / 2; } else if (d < bb + hh) { y = bb / 2; z = -hh / 2 + d - bb; } else if (d < 2 * bb + hh) { y = bb / 2 - (d - bb - hh); z = hh / 2; } else { y = -bb / 2; z = hh / 2 - (d - 2 * bb - hh); }
+    sy += lam * per / N * z * z; sz += lam * per / N * y * y;
+  }
+  close('stiffeners in a box: bending up and down', bx.Iy - Iy0, sy, 1e-6);
+  close('stiffeners in a box: bending sideways', bx.Iz - Iz0, sz, 1e-6);
+  /* bulkheads: mass only */
+  var fb = F.floater({ g: { cc: { nB: 4, tB: 0.02 }, pon: { nB: 3, tB: 0.015 } } });
+  close('bulkheads in the centre column and the pontoons: mass', F.steelMass(fb) - F.steelMass(f0), 7850 * (4 * PI * 4.95 * 4.95 * 0.02 + 3 * 3 * (12.5 - 0.1) * (7 - 0.1) * 0.015), 1e-9);
+  ok('bulkheads add no stiffness', fb.secs[0].A === f0.secs[0].A && fb.secs[0].Iy === f0.secs[0].Iy && fb.secs[2].Iz === f0.secs[2].Iz && fb.inner.cc.nB === 4 && fb.inner.pon.nB === 3 && fb.inner.oc.nB === 0);
+  var mb = F.modes(fb, 8); close('mode mass total with bulkheads', mb.mass, F.steelMass(fb), 1e-9);
+  /* stiffeners in the floater: mass and stiffness */
+  var fs = F.floater({ g: { oc: { nS: 24, aS: 0.02 } } });
+  close('stiffeners in the outer columns: mass', F.steelMass(fs) - F.steelMass(f0), 3 * 24 * 0.02 * 35 * 7850, 1e-9);
+  ok('stiffeners in the outer columns: stiffer in bending, only there', fs.secs[1].Iy > f0.secs[1].Iy * 1.2 && fs.secs[0].Iy === f0.secs[0].Iy && fs.inner.oc.nS === 24);
+  /* materials per group */
+  var fm = F.floater({ g: { pon: { E: 70e9, G: 26.3e9, rho: 2660 } } });
+  ok('a material for one group', fm.secs[2].E === 70e9 && fm.secs[2].G === 26.3e9 && fm.secs[2].rho === 2660 && !fm.secs[0].E && !fm.secs[1].rho);
+  close('aluminium pontoons: mass', F.steelMass(f0) - F.steelMass(fm), 3 * f0.secs[2].A * 40.5 * (7850 - 2660), 1e-9);
+  /* half the stiffness everywhere: twice the movement, frequencies down by sqrt(2) */
+  function held(m) { var key = function (q) { return m.nodes.findIndex(function (n) { return n.key === q; }); }; m.supports = [{ n: key('c1:0'), fix: CL }, { n: key('c2:0'), fix: CL }, { n: key('c3:0'), fix: CL }]; m.loads = [{ n: key('c0:6'), f: [1e6, 0, 0, 0, 0, 0] }]; return m; }
+  var half = {}; ['cc', 'oc', 'pon', 'st'].forEach(function (q) { half[q] = { E: 100e9, G: 39.65e9 }; });
+  var ra = F.solve(held(F.floater())), rb = F.solve(held(F.floater({ g: half }))), tn = 6 * f0.nodes.findIndex(function (n) { return n.key === 'c0:6'; });
+  close('half the stiffness in every group: twice the movement', rb.U[tn], 2 * ra.U[tn], 1e-9);
+  var ma = F.modes(F.floater(), 10).modes.filter(function (q) { return !q.rigid; }), mh = F.modes(F.floater({ g: half }), 10).modes.filter(function (q) { return !q.rigid; });
+  close('half the stiffness in every group: frequencies down by the root of two', mh[0].f, ma[0].f / Math.SQRT2, 1e-6);
+  /* struts as bars and left out */
+  var fbar = F.floater({ strut: 'bar' }), foff = F.floater({ strut: 'off' });
+  ok('struts as bars: one bar each between the columns', fbar.elems.length === 42 && fbar.nodes.length === 40 && fbar.elems.filter(function (e) { return e.bar; }).length === 3 && fbar.members.length === 10 && fbar.opts.strut === 'bar');
+  close('struts as bars: same steel', F.steelMass(fbar), F.steelMass(f0), 1e-12);
+  ok('struts left out', foff.members.length === 7 && foff.opts.strut === 'off' && F.floater({ struts: false }).members.length === 7);
+  var rbar = F.solve(held(fbar)), rbeam = ra, sN = function (m, r, k) { return r.memberForces[m.members.find(function (q) { return q.key === k; }).id]; };
+  close('struts as bars: nearly the same strut force as beams', sN(fbar, rbar, 'strut0').N, sN(f0, rbeam, 'strut0').N, 0.02);
+  ok('struts as bars: no bending in them', Math.abs(sN(fbar, rbar, 'strut0').M) < 1e-3 && Math.abs(sN(f0, rbeam, 'strut0').M) > 1);
+  var mbar = F.modes(F.floater({ strut: 'bar' }), 12); ok('struts as bars: six free-body modes, then real ones', mbar.modes.filter(function (q) { return q.rigid; }).length === 6 && mbar.modes[6].f > 1 && Math.abs(mbar.mass - F.steelMass(fbar)) < 1e-6 * mbar.mass, mbar.modes[6].f.toFixed(3) + ' Hz');
+  /* what the section view draws inside */
+  var sk0 = F.skin(f0), fx = F.floater({ g: { cc: { nS: 8, aS: 0.01, nB: 2, tB: 0.02 }, oc: { nS: 6, aS: 0.01, nB: 1, tB: 0.02 }, pon: { nS: 10, aS: 0.01, nB: 3, tB: 0.02 } } }), skx = F.skin(fx);
+  var bulk = skx.faces.filter(function (q) { return q.kind === 'bulk'; }), inner = skx.lines.filter(function (q) { return q.inner; }), okIx = true;
+  ok('an empty hull has nothing drawn inside', sk0.faces.every(function (q) { return q.kind !== 'bulk'; }) && sk0.lines.every(function (q) { return !q.inner; }));
+  bulk.forEach(function (q) { q.v.forEach(function (ix) { if (!(ix >= 0 && ix < skx.V.length)) okIx = false; }); });
+  inner.forEach(function (q) { q.v.forEach(function (ix) { if (!(ix >= 0 && ix < skx.V.length)) okIx = false; }); });
+  ok('bulkheads and stiffeners are drawn inside: ' + bulk.length + ' plate faces, ' + inner.length + ' stiffener lines', bulk.length === 2 + 3 * 1 + 3 * 3 && inner.length >= 8 + 3 * 6 + 3 * 10 && okIx && skx.vs.length === skx.V.length);
+  var far = 0; inner.forEach(function (q) { if (fx.members[q.member].type !== 'col') return; var c = fx.nodes[fx.members[q.member].nodes[0]]; q.v.forEach(function (ix) { var p = skx.V[ix], d = Math.hypot(p[0] - c.x, p[1] - c.y); far = Math.max(far, d); }); });
+  ok('column stiffeners lie inside the wall', far > 3 && far < 6.25 - 0.3, far.toFixed(3));
+  var D = F.skinMotion(skx, new Float64Array(6 * fx.nodes.length).fill(0).map(function (v, ix) { return ix % 6 === 2 ? 0.5 : 0; })), flat = true;
+  for (i = 0; i < skx.V.length; i++) if (Math.abs(D[3 * i + 2] - 0.5) > 1e-12 || Math.abs(D[3 * i]) > 1e-12) flat = false;
+  ok('the inside parts move with the hull', flat);
+})();
+
+// 13. the weighted rigid fit
+{
+  const m = F.floater({}), w = F.hullWeights(m), N = m.nodes.length;
+  const U = new Float64Array(6 * N); m.nodes.forEach((n, i) => { U[6 * i] = 0.1 + 0.02 * n.z; U[6 * i + 1] = -0.05; U[6 * i + 2] = -0.02 * n.x; U[6 * i + 4] = 0.02; });
+  const a = F.rigidFit(m.nodes, U), b = F.rigidFit(m.nodes, U, () => 1), c = F.rigidFit(m.nodes, U, (n, i) => w[i]);
+  ok('13 a weight of one for every node is the plain fit', Math.max(...a.U.map((x, i) => Math.abs(x - b.U[i]))) < 1e-12);
+  ok('13 a rigid motion is found exactly with hull weights', Math.max(...c.U.map(Math.abs)) < 1e-9 && Math.abs(c.r[1] - 0.02) < 1e-12, Math.max(...c.U.map(Math.abs)));
+  const sum = w.reduce((x, y) => x + y, 0), len = m.elems.filter((e) => m.members[e.member].type !== 'strut').reduce((x, e) => { const p = m.nodes[e.a], q = m.nodes[e.b]; return x + Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z); }, 0);
+  close('13 the weights add up to the length of columns and pontoons', sum, len, 1e-12);
+  ok('13 strut-only nodes weigh nothing', m.members.filter((x) => x.type === 'strut').every((x) => x.nodes.slice(1, -1).every((n) => w[n] === 0)));
+  const m8 = F.floater({ nStrut: 8 }), w8 = F.hullWeights(m8);
+  close('13 and the hull weights do not change with the strut division', w8.reduce((x, y) => x + y, 0), sum, 1e-12);
+}
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

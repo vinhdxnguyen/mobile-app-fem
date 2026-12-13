@@ -33,8 +33,10 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A solve gives a result', t.ui().mode === 'result' && !!t.ui().result && !t.hidden('o3Result'));
   ok('A bending only is on with water springs', t.ui().elastic === true && /Bending up to [\d.]+ mm/.test(t.text('res3Max')), t.text('res3Max'));
   ok('A water springs sit under the columns', t.S().supports.filter((q) => q.type === 'water').every((q) => /^c\d:0$/.test(q.key)));
-  near('A hull bends about 27 mm', t.ui().maxShown * 1e3, 27.4, 0.03);
-  near('A largest on the beam axes 26.7 mm', t.ui().maxNodeDisp * 1e3, 26.7, 0.01);
+  near('A columns and pontoons bend about 31 mm', t.ui().maxHull * 1e3, 31.09, 0.01);
+  near('A the most on screen, on a strut, is about 32 mm', t.ui().maxShown * 1e3, 32.34, 0.01);
+  ok('A the strut figure is the largest on screen', Math.abs(t.ui().maxStrut - t.ui().maxShown) < 1e-12 && t.ui().maxStrut > t.ui().maxHull);
+  near('A largest on the beam axes 31.8 mm', t.ui().maxNodeDisp * 1e3, 31.76, 0.01);
   ok('A scale shown ×200', t.text('res3Scale') === 'shown ×200', t.text('res3Scale'));
   const mf = t.ui().result.memberForces, strut = M.members.filter((m) => m.type === 'strut').map((m) => mf[m.id].N / 1e6);
   near('A strut 1 tension 5.0 MN', strut[0], 5.01, 0.01); near('A strut 2 compression', strut[1], -2.43, 0.02); near('A strut 3 the same', strut[2], strut[1], 1e-6);
@@ -126,16 +128,22 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   near('E no sideways reaction', Math.abs(t.ui().result.sums.r[0]) + Math.abs(t.ui().result.sums.r[1]), 0, 1);
   const sag0 = t.ui().maxNodeDisp;
   t.click('#b3Menu');
-  ok('E sheet shows the values', t.doc.getElementById('in3tH').value === '50' && t.doc.getElementById('in3tS').value === '25' && /3,958 t/.test(t.text('m3Mass')), t.text('m3Mass'));
+  const grpT = (g) => { t.click('#model3 [data-g3="' + g + '"]'); return t.doc.getElementById('in3T').value; };
+  const setG = (g, id, v) => { t.click('#model3 [data-g3="' + g + '"]'); t.setInput(id, v, 'change'); };
+  ok('E sheet opens on the centre column', t.ui().grp === 'cc' && t.doc.querySelector('#model3 [data-g3="cc"]').classList.contains('on') && t.hidden('f3Strut') && !t.hidden('in3Inside') && t.hidden('own3'));
+  ok('E sheet shows the values', grpT('cc') === '50' && grpT('oc') === '50' && grpT('pon') === '50' && grpT('st') === '25' && /3,958 t/.test(t.text('m3Mass')) && /Published hull steel mass: 3,914 t/.test(t.text('m3Mass')), t.text('m3Mass'));
+  ok('E the strut group shows how the struts work and no insides', !t.hidden('f3Strut') && t.hidden('in3Inside') && t.doc.getElementById('sel3Strut').value === 'beam');
+  t.click('#model3 [data-g3="cc"]');
   ok('E published and assumed are tagged', t.doc.querySelectorAll('#model3 .tag3.a').length >= 8 && t.doc.querySelectorAll('#model3 .tag3:not(.a)').length >= 3);
   const res0 = t.ui().result;
-  t.setInput('in3tH', 40, 'change'); ok('E thinner wall changes the mass and solves again', t.S().opts.tHull === 40 && t.ui().mode === 'result' && !!t.ui().result && t.ui().result !== res0 && /3,1\d\d t/.test(t.text('m3Mass')), t.text('m3Mass'));
-  t.setInput('in3tH', 0, 'change'); ok('E a zero wall is refused', t.S().opts.tHull === 40 && t.doc.getElementById('in3tH').value === '40');
+  setG('cc', 'in3T', 40); setG('oc', 'in3T', 40); setG('pon', 'in3T', 40);
+  ok('E thinner wall changes the mass and solves again', t.S().opts.g.cc.t === 40 && t.S().opts.g.oc.t === 40 && t.S().opts.g.pon.t === 40 && t.S().opts.g.st.t === 25 && t.ui().mode === 'result' && !!t.ui().result && t.ui().result !== res0 && /3,1\d\d t/.test(t.text('m3Mass')), t.text('m3Mass'));
+  t.setInput('in3T', 0, 'change'); ok('E a zero wall is refused', t.S().opts.g.pon.t === 40 && t.doc.getElementById('in3T').value === '40' && /between 5 and 500/.test(t.text('toast3')), t.text('toast3'));
   t.click('#model3 [data-x3]'); t.click('#b3Solve');
   ok('E thinner wall sags more under its own weight per unit stiffness', t.ui().mode === 'result' && t.ui().maxNodeDisp > 0 && Math.abs(t.ui().maxNodeDisp / sag0 - 1) < 0.2);
-  t.click('#b3Menu'); t.doc.getElementById('sw3Struts').checked = false; t.doc.getElementById('sw3Struts').dispatchEvent(new t.win.Event('change', { bubbles: true }));
-  ok('E struts can be left out', t.api().model().members.length === 7 && t.S().supports.length === 4);
-  t.click('#b3Reset'); ok('E starting values come back', t.S().opts.tHull === 50 && t.S().opts.struts === true && t.api().model().members.length === 10);
+  t.click('#b3Menu'); setG('st', 'sel3Strut', 'off');
+  ok('E struts can be left out', t.S().opts.strut === 'off' && t.api().model().members.length === 7 && t.S().supports.length === 4);
+  t.click('#b3Reset'); ok('E starting values come back', t.S().opts.g.cc.t === 50 && t.S().opts.g.pon.t === 50 && t.S().opts.strut === 'beam' && t.api().model().members.length === 10 && t.doc.getElementById('sel3Strut').value === 'beam');
   t.click('#model3 [data-x3]');
   ok('E no errors', t.errors.length === 0, t.errors);
 
@@ -203,7 +211,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
 
   t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"opts":{"tHull":"x","E":-5},"supports":[{"key":"zz:9","type":"pin"},{"key":"c1:0","type":"bad"},{"key":"c2:0","type":"pin"}],"loads":[{"key":"c0:6","kind":"F","axis":7,"val":1},{"key":"c0:6","kind":"F","axis":0,"val":"abc"}],"dloads":"no","az":"q"}' } }));
   await t.wait(120);
-  ok('G damaged saved state is cleaned', t.S().opts.tHull === 50 && t.S().opts.E === 200 && t.S().supports.length === 1 && t.S().loads.length === 0 && t.errors.length === 0, JSON.stringify(t.S()) + t.errors);
+  ok('G damaged saved state is cleaned', t.S().opts.g.cc.t === 50 && t.S().opts.g.cc.E === 200 && t.S().opts.g.cc.mat === 'steel' && t.S().opts.strut === 'beam' && t.S().clip.on === false && t.S().supports.length === 1 && t.S().loads.length === 0 && t.errors.length === 0, JSON.stringify(t.S()) + t.errors);
   t.close();
 
   t = open(O({ storage: { 'femsketch3d.v1': 'not json' }, hash: '#floater', dark: true })); await t.wait(120);
@@ -270,13 +278,16 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#tools3 [data-m3="load"]'); t.click('[data-k3="F"]'); t.setInput('load3Val', 1); t.tapNode('s0:2');
   ok('I a force on a strut', t.S().loads.length === 1 && t.S().loads[0].key === 's0:2');
   t.click('#b3Solve'); ok('I solved before the change', t.ui().mode === 'result');
-  t.click('#b3Menu'); let sw = t.doc.getElementById('sw3Struts'); sw.checked = false; sw.dispatchEvent(new t.win.Event('change', { bubbles: true }));
+  t.click('#b3Menu'); setG('st', 'sel3Strut', 'off');
   ok('I leaving the struts out removes that force and says so', t.S().loads.length === 0 && t.api().model().members.length === 7);
   ok('I and the result on screen is worked out again', t.ui().mode === 'result' && !!t.ui().result && t.ui().result.nElems < 51, t.text('toast3'));
-  sw.checked = true; sw.dispatchEvent(new t.win.Event('change', { bubbles: true }));
+  ok('I the toast says the strut force went', /removed/.test(t.text('toast3')), t.text('toast3'));
+  setG('st', 'sel3Strut', 'beam');
   // E and G stay those of a real material
-  t.setInput('in3G', 30, 'change'); ok('I a G outside E/3 to E/2 is refused', t.S().opts.G === 79.3 && t.doc.getElementById('in3G').value === '79.3' && /E\/3/.test(t.text('toast3')), t.text('toast3'));
-  t.setInput('in3E', 70, 'change'); ok('I G follows a new E', t.S().opts.E === 70 && Math.abs(t.S().opts.G - 27.76) < 0.011 && +t.doc.getElementById('in3G').value === t.S().opts.G, t.S().opts.G);
+  setG('cc', 'sel3Mat', 'own');
+  ok('I own values start from steel and show their fields', t.S().opts.g.cc.mat === 'own' && !t.hidden('own3') && t.doc.getElementById('in3E').value === '200' && t.doc.getElementById('in3Rho').value === '7850' && t.doc.getElementById('in3Fy').value === '355');
+  t.setInput('in3G', 30, 'change'); ok('I a G outside E/3 to E/2 is refused', t.S().opts.g.cc.G === 79.3 && t.doc.getElementById('in3G').value === '79.3' && /E\/3/.test(t.text('toast3')), t.text('toast3'));
+  t.setInput('in3E', 70, 'change'); ok('I G follows a new E', t.S().opts.g.cc.E === 70 && Math.abs(t.S().opts.g.cc.G - 27.76) < 0.011 && +t.doc.getElementById('in3G').value === t.S().opts.g.cc.G && t.S().opts.g.oc.E === 200, t.S().opts.g.cc.G);
   t.click('#b3Reset'); t.click('#model3 [data-x3]');
   // vibration modes: kept while only supports change, labelled, gone when the model changes
   t.click('#b3Modes'); await t.wait(1500);
@@ -289,7 +300,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('I a new support leaves the modes of the free hull alone', t.ui().modes === md0 && t.ui().mode === 'support');
   t.click('#b3Modes'); ok('I modes come back at once', t.ui().mode === 'modes' && t.ui().modes === md0 && !t.ui().result);
   t.frame(); ok('I mode shape drawn after coming back', painted(t) > 0.12);
-  t.click('#b3Menu'); t.setInput('in3tS', 30, 'change'); ok('I a new wall thickness drops the old modes', t.ui().modes === null && t.ui().mode === 'view');
+  t.click('#b3Menu'); setG('st', 'in3T', 30); ok('I a new wall thickness drops the old modes', t.ui().modes === null && t.ui().mode === 'view');
   t.click('#b3Reset'); t.click('#model3 [data-x3]');
   // a clamp shows its fixing moments; a far too large load gives a warning
   t.click('#b3Menu'); t.click('#model3 [data-c3="empty"]'); if (!t.hidden('model3')) t.click('#model3 [data-c3="empty"]');
@@ -314,7 +325,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
 
   t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"opts":{"E":200,"G":10},"supports":[{"key":"c2:4","type":"water"},{"key":"p0:1","type":"water"},{"key":"toString","type":"pin"},{"key":"c1:0","type":"constructor"},{"key":"c1:0","type":"toString"}],"loads":[{"key":"constructor","kind":"F","axis":0,"val":1}]}' } }));
   await t.wait(120);
-  ok('I old or odd saved entries are tidied', t.S().supports.length === 1 && t.S().supports[0].key === 'c2:0' && t.S().loads.length === 0 && t.S().opts.G === 79.3 && t.errors.length === 0, JSON.stringify(t.S().supports) + JSON.stringify(t.S().loads) + t.S().opts.G + t.errors);
+  ok('I old or odd saved entries are tidied', t.S().supports.length === 1 && t.S().supports[0].key === 'c2:0' && t.S().loads.length === 0 && t.S().opts.g.cc.G === 79.3 && t.S().opts.g.cc.mat === 'steel' && t.errors.length === 0, JSON.stringify(t.S().supports) + JSON.stringify(t.S().loads) + JSON.stringify(t.S().opts) + t.errors);
   t.close();
 
   t = open(O({ w: 1600, h: 900, dpr: 1, hash: '#floater', calm: true })); await t.wait(120);
@@ -346,6 +357,206 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#bSolve'); await t.wait(60);
   ok('J the 2D solve still works after a visit to 3D', two().mode === 'result' && two().result && two().result.maxDisp > 0 && t.errors.length === 0, two().mode + ' ' + t.errors);
   t.close();
+
+  // ---------- K. the section plane ----------
+  {
+  t = open(O({ hash: '#floater' })); await t.wait(120);
+  const ids = () => { t.frame(); const b = t.api().buffers(); const n = { any: 0, ins: 0, bulk: 0, stf: 0 }; for (let i = 0; i < b.idb.length; i++) { const v = b.idb[i]; if (!v) continue; n.any++; if (v & 0x4000) n.ins++; const w = v & 0x3fff; if (w >= 3000) n.stf++; else if (w >= 2000) n.bulk++; } return n; };
+  const ovAlpha = (key) => { t.frame(); const p = t.nodeXY(key), o = t.surface('ov3'), k = o.width / t.W, d = o.getContext('2d').getImageData(Math.round((p[0] - 14) * k), Math.round((p[1] - 6) * k), Math.round(28 * k), Math.round(24 * k)).data; let m = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > m) m = d[i]; return m; };
+  const k0 = ids();
+  ok('K without a section only the outside is drawn', k0.any > 20000 && k0.ins === 0 && k0.bulk === 0 && k0.stf === 0 && t.S().clip.on === false && t.hidden('clip3') && !t.hidden('h3View') && t.hidden('h3Clip'), JSON.stringify(k0));
+  ok('K the Section button is in the view tools', t.shown('#t3Clip') && /Section/.test(t.text('t3Clip')) && !t.doc.getElementById('t3Clip').classList.contains('on'));
+  t.click('#t3Clip');
+  const k1 = ids();
+  ok('K section on: the plane is across Y at 0', t.S().clip.on === true && t.S().clip.axis === 1 && t.S().clip.pos === 0 && !t.hidden('clip3') && t.hidden('h3View') && t.doc.getElementById('t3Clip').classList.contains('on') && t.doc.querySelector('[data-ca="1"]').classList.contains('on'));
+  ok('K part of the hull is taken away and its inside shows', k1.any < 0.8 * k0.any && k1.ins > 0.15 * k1.any && k1.bulk === 0 && k1.stf === 0, JSON.stringify(k1));
+  ok('K the plane is named above the model', t.texts.indexOf('Section at Y = 0 m') >= 0);
+  ok('K an empty hull says how to fill it', !t.hidden('h3Clip') && /stiffeners and bulkheads/.test(t.text('h3Clip')));
+  const sl = t.doc.getElementById('clip3Pos'), BB = t.api().box();
+  ok('K the slider runs over the hull', +sl.min === BB[1][0] && +sl.max === BB[1][1] && sl.step === '0.25' && +sl.value === 0 && sl.getAttribute('aria-valuetext') === 'Section at Y = 0 m' && BB[1][0] === -51 && BB[1][1] === 51 && BB[2][0] === -20 && BB[2][1] === 15, JSON.stringify(BB));
+  const C1 = t.api().clipValues(), V = t.api().skin().V; let cOk = C1.length === V.length, cPos = 0;
+  for (let i = 0; i < V.length; i++) { if (Math.abs(C1[i] - t.S().clip.sgn * V[i][1]) > 1e-4) cOk = false; if (C1[i] > 1e-4) cPos++; }
+  ok('K each point of the skin knows its side of the plane', cOk && cPos > 0.2 * V.length && cPos < 0.8 * V.length, cPos + ' of ' + V.length);
+  // the half towards you goes: flipped, the outside of the near half hides the inside
+  const sg = t.S().clip.sgn; t.click('#b3Flip'); const k2 = ids();
+  ok('K Flip shows the other half', t.S().clip.sgn === -sg && k2.ins < 0.2 * k1.ins && k2.any > 0.3 * k0.any, JSON.stringify(k2));
+  t.click('#b3Flip'); ok('K and back', t.S().clip.sgn === sg && ids().ins === k1.ins);
+  // symbols on the half that is gone are faint
+  const Mk = t.api().model(), goneKey = t.S().supports.map((q) => q.key).find((key) => { const n = Mk.nodes.find((q) => q.key === key); return sg * n.y > 0.01; }), keptKey = t.S().supports.map((q) => q.key).find((key) => { const n = Mk.nodes.find((q) => q.key === key); return sg * n.y < -0.01; });
+  ok('K one support each side of the plane', !!goneKey && !!keptKey, goneKey + ' ' + keptKey);
+  ok('K a support on the removed half is drawn faint', ovAlpha(goneKey) < 200 && ovAlpha(goneKey) > 30 && ovAlpha(keptKey) === 255, ovAlpha(goneKey) + ' ' + ovAlpha(keptKey));
+  // moving the plane
+  t.setInput('clip3Pos', 20); const k3 = ids();
+  ok('K the slider moves the plane', t.S().clip.pos === 20 && t.texts.indexOf('Section at Y = 20 m') >= 0 && sl.getAttribute('aria-valuetext') === 'Section at Y = 20 m' && k3.any !== k1.any, JSON.stringify(k3));
+  t.click('[data-ca="2"]');
+  ok('K across Z it starts below the waterline', t.S().clip.axis === 2 && t.S().clip.pos === -10 && +sl.min === -20 && +sl.max === 15 && +sl.value === -10 && t.doc.querySelector('[data-ca="2"]').classList.contains('on') && !t.doc.querySelector('[data-ca="1"]').classList.contains('on'));
+  const k4 = ids(); ok('K a level cut opens every column and pontoon', k4.ins > 2000 && t.texts.indexOf('Section at Z = -10 m') >= 0, JSON.stringify(k4));
+  t.click('[data-ca="0"]');
+  ok('K across X at 0', t.S().clip.axis === 0 && t.S().clip.pos === 0 && +sl.min === BB[0][0] && +sl.max === BB[0][1] && ids().ins > 2000);
+  t.api().setClip({ pos: 500 }); ok('K the plane stays inside the hull', t.S().clip.pos === BB[0][1], t.S().clip.pos);
+  t.click('[data-ca="1"]');
+  // with stiffeners and bulkheads inside
+  t.click('#b3Menu'); t.click('#b3Example'); t.click('#model3 [data-x3]');
+  const k5 = ids();
+  ok('K with the example layout the section shows bulkheads and stiffeners', k5.bulk > 1000 && k5.stf > 500 && k5.ins > 2000 && t.hidden('h3Clip') && !!t.api().model().inner, JSON.stringify(k5));
+  t.click('#t3Clip'); const k6 = ids();
+  ok('K with the section off the inside parts are hidden again', t.S().clip.on === false && k6.ins === 0 && k6.bulk === 0 && k6.stf === 0 && k6.any === k0.any && t.hidden('clip3') && !t.hidden('h3View'), JSON.stringify(k6));
+  t.click('#t3Clip');
+  // the section stays through a solve and through the modes, and cuts the material
+  t.click('#b3Solve'); await t.wait(1100); const k7 = ids();
+  ok('K the result is drawn cut open', t.ui().mode === 'result' && k7.ins > 2000 && k7.bulk > 1000 && t.texts.indexOf('Section at Y = 0 m') >= 0 && t.errors.length === 0, JSON.stringify(k7) + t.errors);
+  t.click('#b3Modes'); await t.wait(2200); const k8 = ids();
+  ok('K a mode shape is drawn cut open', t.ui().mode === 'modes' && k8.ins > 2000 && k8.bulk > 1000 && t.errors.length === 0, JSON.stringify(k8) + t.errors);
+  t.click('#tools3 [data-m3="support"]'); t.click('[data-s3="pin"]');
+  const nSup = t.S().supports.length; t.tapNode('c0:6');
+  ok('K points can still be picked with the section on', t.S().supports.length === nSup + 1 && t.S().supports[nSup].key === 'c0:6', JSON.stringify(t.S().supports));
+  await t.wait(700);
+  const savedK = t.win.localStorage.getItem('femsketch3d.v1');
+  ok('K the section is saved', /"clip":\{"on":true,"axis":1,"pos":0/.test(savedK), savedK.slice(0, 200));
+  ok('K no errors', t.errors.length === 0, t.errors);
+  t.close();
+  t = open(O({ storage: { 'femsketch3d.v1': savedK } })); await t.wait(150);
+  ok('K reopens cut open with the same layout', t.S().clip.on === true && t.S().clip.axis === 1 && !t.hidden('clip3') && t.S().opts.g.pon.nB === 4 && ids().bulk > 1000 && t.errors.length === 0, JSON.stringify(t.S().clip) + t.errors);
+  t.close();
+  t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"clip":{"on":true,"axis":7,"pos":"x","sgn":5}}' } })); await t.wait(120);
+  ok('K a damaged saved section is cleaned', t.S().clip.on === true && t.S().clip.axis === 1 && t.S().clip.pos === 0 && t.S().clip.sgn === 1 && t.errors.length === 0, JSON.stringify(t.S().clip) + t.errors);
+  t.close();
+  t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"clip":{"on":true,"axis":2,"pos":150,"sgn":-1}}' } })); await t.wait(120);
+  ok('K a saved plane outside the hull is brought back in', t.S().clip.axis === 2 && t.S().clip.pos === 15 && t.S().clip.sgn === -1 && t.errors.length === 0, JSON.stringify(t.S().clip));
+  t.close();
+  t = open(O({ hash: '#floater', dark: true, w: 844, h: 300 })); await t.wait(120);
+  t.click('#t3Clip'); t.click('#b3Menu'); t.click('#b3Example'); t.click('#model3 [data-x3]');
+  ok('K dark and turned on its side: drawn cut open, no errors', ids().bulk > 300 && t.errors.length === 0, t.errors);
+  t.close();
+
+  }
+  // ---------- L. members, what is inside them, and materials ----------
+  {
+  t = open(O({ hash: '#floater' })); await t.wait(120);
+  const FEM3 = () => t.api().FEM3, massT = () => FEM3().steelMass(t.api().model()) / 1000, shownT = () => +(/with these values: ([\d,.]+) t/.exec(t.text('m3Mass')) || [0, 'NaN'])[1].replace(/,/g, '');
+  t.click('#b3Solve');
+  near('L the thrust case is as before the member settings', t.ui().maxHull * 1e3, 31.0894, 3e-5);
+  const hull0 = t.ui().maxHull, fit0 = t.ui().fit;
+  const by0 = t.ui().result.memberForces, tw0 = t.ui().result.U[6 * t.api().model().nodes.findIndex((n) => n.key === 'c0:6')], pon0 = by0[t.api().model().members.find((m) => m.key === 'pon0').id].M, col1 = by0[t.api().model().members.find((m) => m.key === 'col1').id].M;
+  const sig0 = t.api().model().members.map((m) => t.ui().result.memberForces[m.id].sig / 1e6), strut0 = t.api().model().members.findIndex((m) => m.key === 'strut0');
+  const m0 = massT(); near('L starting mass as before', m0, 3958.0, 1e-5);
+  t.click('#b3Menu');
+  ok('L four groups of members', t.doc.querySelectorAll('#model3 [data-g3]').length === 4 && Array.from(t.doc.querySelectorAll('#model3 [data-g3]')).map((b) => b.textContent).join('|') === 'Centre column|Outer columns|Pontoons|Struts');
+  ok('L the section of the centre column is read out', /centre column: area 1\.56 m², second moment of area 19\.3 m⁴|centre column: area 1\.56 m²; second moment of area 19\.3 m⁴/.test(t.text('m3Sec')) && /Mass of the centre column: 429 t/.test(t.text('m3Sec')), t.text('m3Sec'));
+  t.click('#model3 [data-g3="pon"]'); ok('L a pontoon has two second moments', /one pontoon: area 1\.94 m²/.test(t.text('m3Sec')) && /17\.8 m⁴ for bending up and down and 43 m⁴ sideways/.test(t.text('m3Sec')) && /617 t/.test(t.text('m3Sec')), t.text('m3Sec'));
+  // stiffeners
+  const res1 = t.ui().result;
+  setG('cc', 'in3NS', 24);
+  ok('L stiffeners in the centre column add area and mass and solve again', t.S().opts.g.cc.nS === 24 && t.S().opts.g.oc.nS === 0 && t.ui().result !== res1 && t.ui().mode === 'result' && /area 1\.8 m², of which stiffeners 0\.24 m²/.test(t.text('m3Sec')) && !!t.api().model().inner && t.api().model().inner.cc.nS === 24, t.text('m3Sec'));
+  near('L 24 stiffeners of 100 cm² over 35 m weigh 65.9 t', massT() - m0, 24 * 0.01 * 35 * 7.85, 1e-6);
+  ok('L the mass line follows', Math.abs(shownT() - massT()) < 0.6, t.text('m3Mass'));
+  t.setInput('in3NS', 2.5, 'change'); ok('L half a stiffener is refused', t.S().opts.g.cc.nS === 24 && t.doc.getElementById('in3NS').value === '24' && /whole number between 0 and 72/.test(t.text('toast3')), t.text('toast3'));
+  t.setInput('in3NS', 80, 'change'); ok('L too many stiffeners are refused', t.S().opts.g.cc.nS === 24 && /between 0 and 72/.test(t.text('toast3')));
+  t.setInput('in3AS', 200, 'change'); ok('L a larger stiffener', t.S().opts.g.cc.aS === 200 && /of which stiffeners 0\.48 m²/.test(t.text('m3Sec')), t.text('m3Sec'));
+  t.setInput('in3AS', 0, 'change'); ok('L a stiffener of no area is refused', t.S().opts.g.cc.aS === 200 && /between 1 and 2,000/.test(t.text('toast3')), t.text('toast3'));
+  // bulkheads are mass only
+  const m1 = massT(), I1 = t.api().model().secs[0].Iy, A1 = t.api().model().secs[0].A;
+  t.setInput('in3NB', 4, 'change'); t.setInput('in3TB', 20, 'change');
+  near('L four 20 mm bulkheads in the centre column weigh 48.3 t', massT() - m1, 4 * Math.PI * 4.95 * 4.95 * 0.02 * 7.85, 1e-6);
+  ok('L bulkheads add mass and no stiffness', t.S().opts.g.cc.nB === 4 && t.S().opts.g.cc.tB === 20 && t.api().model().secs[0].Iy === I1 && t.api().model().secs[0].A === A1 && /bulkheads included/.test(t.text('m3Sec')) && t.api().model().inner.cc.nB === 4, t.text('m3Sec'));
+  t.setInput('in3NB', 13, 'change'); ok('L too many bulkheads are refused', t.S().opts.g.cc.nB === 4 && /between 0 and 12/.test(t.text('toast3')));
+  // materials
+  setG('pon', 'sel3Mat', 'alu');
+  ok('L aluminium pontoons', t.S().opts.g.pon.mat === 'alu' && t.hidden('own3') && t.api().model().secs[2].E === 70e9 && t.api().model().secs[2].G === 26.3e9 && t.api().model().secs[2].rho === 2660 && !t.api().model().secs[0].E === false && t.api().model().secs[1].rho !== 2660, JSON.stringify([t.api().model().secs[2].E, t.api().model().secs[2].rho, t.api().model().secs[1].rho]));
+  near('L aluminium pontoons are lighter by the ratio of the densities', massT() - m1 - 4 * Math.PI * 4.95 * 4.95 * 0.02 * 7.85, -3 * 617.2 * (1 - 2660 / 7850), 2e-3);
+  t.click('#b3Reset'); ok('L starting values come back', t.S().opts.g.pon.mat === 'steel' && t.S().opts.g.cc.nS === 0 && t.S().opts.g.cc.nB === 0 && Math.abs(massT() - m0) < 1e-6 && t.api().model().inner === null && /3,958 t/.test(t.text('m3Mass')));
+  // the yield of the chosen material sets the warning
+  t.click('#model3 [data-x3]'); t.click('#b3Solve');
+  ok('L steel struts under the thrust stay below yield', sig0[strut0] > 20 && sig0[strut0] < 355 && !/yield/.test(t.text('toast3')), sig0[strut0] + ' ' + t.text('toast3'));
+  t.click('#b3Menu'); setG('st', 'sel3Mat', 'own');
+  const res2 = t.ui().result; t.setInput('in3Fy', Math.floor(sig0[strut0]) - 5, 'change');
+  ok('L a new yield strength is kept without a new solve', t.S().opts.g.st.fy === Math.floor(sig0[strut0]) - 5 && t.ui().result === res2);
+  t.click('#model3 [data-x3]'); t.click('#b3Solve');
+  ok('L a lower yield strength gives the warning with its own number', new RegExp('above the ' + (Math.floor(sig0[strut0]) - 5) + ' MPa yield of its material').test(t.text('toast3')) && /stress in strut 1 reaches/.test(t.text('toast3')), t.text('toast3'));
+  t.click('#b3Menu'); t.setInput('in3Rho', 50, 'change'); ok('L a density of 50 is refused', t.S().opts.g.st.rho === 7850 && /between 100 and 20,000/.test(t.text('toast3')), t.text('toast3'));
+  t.click('#b3Reset'); t.click('#model3 [data-x3]');
+  // struts as bars
+  t.click('#tools3 [data-m3="load"]'); t.click('[data-k3="F"]'); t.setInput('load3Val', 1); t.tapNode('s0:2');
+  ok('L a force on a point along a strut', t.S().loads.some((q) => q.key === 's0:2'));
+  const nL = t.S().loads.length;
+  t.click('#b3Menu'); setG('st', 'sel3Strut', 'bar');
+  ok('L struts as bars: one element each, pinned', t.S().opts.strut === 'bar' && t.api().model().members.length === 10 && t.api().model().elems.length === 42 && t.api().model().nodes.length === 40 && t.api().model().elems.filter((e) => e.bar).length === 3);
+  ok('L the force along the strut goes, and you are told why', t.S().loads.length === nL - 1 && /a bar has no points along it/.test(t.text('toast3')), t.text('toast3'));
+  t.click('#model3 [data-x3]'); t.click('#b3Solve');
+  const rb = t.ui().result, mb = t.api().model();
+  ok('L bars carry force along their length and no bending under the thrust', t.ui().mode === 'result' && mb.members.filter((m) => m.type === 'strut').every((m) => Math.abs(rb.memberForces[m.id].M) < 1e-6 && Math.abs(rb.memberForces[m.id].N) > 1e5), JSON.stringify(mb.members.filter((m) => m.type === 'strut').map((m) => [rb.memberForces[m.id].N, rb.memberForces[m.id].M])));
+  near('L the tower base moves the same with bars as with beams', rb.U[6 * mb.nodes.findIndex((n) => n.key === 'c0:6')], tw0, 1e-3);
+  near('L the pontoon bends the same with bars as with beams, to 1%', rb.memberForces[mb.members.find((m) => m.key === 'pon0').id].M, pon0, 0.01);
+  near('L and so does the outer column', rb.memberForces[mb.members.find((m) => m.key === 'col1').id].M, col1, 0.01);
+  t.click('#b3Details'); ok('L the result sheet explains a bar', /A strut that is a bar/.test(t.text('det3Body')) && /The struts are bars with pinned ends/.test(t.text('det3Body')) && /does not depend on how the struts are modelled/.test(t.text('det3Body')), t.text('det3Body').slice(-400)); t.click('#details3 [data-x3]');
+  near('L the bending of columns and pontoons is comparable with bars, to 1%', t.ui().maxHull, hull0, 0.01);
+  near('L and the float tilt is the same, to 0.1%', Math.hypot(t.ui().fit.r[0], t.ui().fit.r[1]), Math.hypot(fit0.r[0], fit0.r[1]), 1e-3);
+  t.click('#b3Modes'); await t.wait(2200);
+  ok('L modes with bars: twenty, none of the struts alone', t.ui().mode === 'modes' && t.ui().modes.list.length === 20 && t.ui().modes.list.filter((q) => q.local).length === 0 && t.errors.length === 0, t.ui().modes && t.ui().modes.list.length + ' ' + t.errors);
+  t.click('#b3Menu'); setG('st', 'sel3Strut', 'beam'); ok('L beams again', t.api().model().elems.length === 51 && t.ui().modes === null);
+  ok('L you are told the modes were closed', !t.hidden('toast3') && /modes were for the old values/.test(t.text('toast3')) && t.ui().mode === 'view', t.text('toast3'));
+  // the example layout
+  t.click('#b3Example');
+  const ex = t.api().EXAMPLE;
+  ok('L the example layout fills every column and pontoon', ['cc', 'oc', 'pon'].every((g) => { const a = t.S().opts.g[g]; return a.t === ex.t && a.nS === ex.nS && a.aS === ex.aS && a.nB === ex.nB && a.tB === ex.tB; }) && t.S().opts.g.st.t === 25 && /Example layout/.test(t.text('toast3')));
+  ok('L its mass is within 1% of the published hull steel mass', Math.abs(massT() / 3914 - 1) < 0.01 && Math.abs(shownT() - massT()) < 0.6, massT());
+  await t.wait(700);
+  const savedL = t.win.localStorage.getItem('femsketch3d.v1');
+  t.close();
+  t = open(O({ storage: { 'femsketch3d.v1': savedL } })); await t.wait(150);
+  ok('L the member values are saved and come back', t.S().opts.g.oc.nS === ex.nS && t.S().opts.g.pon.tB === ex.tB && t.S().opts.g.cc.t === ex.t && Math.abs(massT() / 3914 - 1) < 0.01 && t.errors.length === 0, JSON.stringify(t.S().opts.g.oc) + t.errors);
+  t.close();
+  // a state saved by the earlier version: one wall for the hull, one for the struts, one material
+  t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"opts":{"tHull":40,"tStrut":20,"E":70,"G":26,"rho":2700,"struts":false,"rigid":false}}' } })); await t.wait(120);
+  ok('L values saved by the earlier version are carried over', ['cc', 'oc', 'pon'].every((g) => t.S().opts.g[g].t === 40 && t.S().opts.g[g].mat === 'own' && t.S().opts.g[g].E === 70 && t.S().opts.g[g].G === 26 && t.S().opts.g[g].rho === 2700) && t.S().opts.g.st.t === 20 && t.S().opts.strut === 'off' && t.S().opts.rigid === false && t.api().model().members.length === 7 && t.api().model().secs[0].E === 70e9 && t.errors.length === 0, JSON.stringify(t.S().opts) + t.errors);
+  t.close();
+  t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"opts":{"g":{"cc":{"t":-1,"mat":"gold","nS":1e9,"E":"x","G":1,"nB":2.4},"oc":null,"pon":{"mat":"alu","nS":12,"aS":150}},"strut":"rope"}}' } })); await t.wait(120);
+  ok('L damaged member values are cleaned', t.S().opts.g.cc.t === 50 && t.S().opts.g.cc.mat === 'steel' && t.S().opts.g.cc.nS === 0 && t.S().opts.g.cc.E === 200 && t.S().opts.g.cc.G === 79.3 && t.S().opts.g.cc.nB === 2 && t.S().opts.g.oc.t === 50 && t.S().opts.g.pon.mat === 'alu' && t.S().opts.g.pon.nS === 12 && t.S().opts.g.pon.aS === 150 && t.S().opts.g.st.t === 25 && t.S().opts.strut === 'beam' && t.errors.length === 0, JSON.stringify(t.S().opts) + t.errors);
+  t.close();
+  // the sheet on a narrow phone opens without errors (jsdom has no layout, so widths are not checked here)
+  t = open(O({ hash: '#floater', w: 320, h: 500 })); await t.wait(120);
+  t.click('#b3Menu'); setG('st', 'sel3Mat', 'own');
+  ok('L sheet with own values on a narrow phone, no errors', !t.hidden('own3') && !t.hidden('f3Strut') && t.errors.length === 0, t.errors);
+  t.close();
+  }
+  // ---------- M. after the review: notices, the section row in results, step buttons, refused values, materials per member ----------
+  {
+  t = open(O({ hash: '#floater' })); await t.wait(120);
+  { const m = t.api().model(), sm = m.members.find((x) => x.key === 'strut0'); t.S().loads.push({ key: m.nodes[sm.nodes[1]].key, kind: 'F', axis: 2, val: 1 }); }
+  t.click('#b3Solve');
+  t.click('#b3Menu'); setG('st', 'sel3Strut', 'bar'); t.click('#model3 [data-x3]');
+  ok('M with a result on screen, a load dropped from a strut is still announced', t.ui().mode === 'result' && !!t.ui().result && !t.hidden('toast3') && /a bar has no points along it/.test(t.text('toast3')), t.text('toast3') + ' ' + t.hidden('toast3'));
+  t.click('#b3Menu'); setG('st', 'sel3Strut', 'beam'); t.click('#model3 [data-x3]');
+  t.click('[data-m3="view"]'); t.click('#t3Clip');
+  ok('M the section row shows in View', !t.hidden('clip3') && t.ui().mode === 'view');
+  t.click('#b3Solve');
+  ok('M and stays reachable in a result', t.ui().mode === 'result' && !t.hidden('clip3') && t.hidden('o3View'));
+  const p0 = t.S().clip.pos;
+  t.click('#b3ClipUp'); near('M plus moves the plane 0.25 m', t.S().clip.pos - p0, 0.25, 1e-12);
+  t.click('#b3ClipDn'); t.click('#b3ClipDn'); near('M minus moves it back', t.S().clip.pos - p0, -0.25, 1e-12);
+  ok('M the slider follows the buttons', +t.doc.getElementById('clip3Pos').value === t.S().clip.pos && t.ui().mode === 'result' && !!t.ui().result);
+  for (let i = 0; i < 500; i++) t.click('#b3ClipDn');
+  ok('M minus stops at the end of the box', t.S().clip.pos === t.api().box()[t.S().clip.axis][0], t.S().clip.pos);
+  t.click('#b3Modes'); await t.wait(2200);
+  ok('M and in Modes', t.ui().mode === 'modes' && !t.hidden('clip3'));
+  t.click('[data-m3="support"]');
+  ok('M not while placing supports', t.ui().mode === 'support' && t.hidden('clip3'));
+  t.click('[data-m3="view"]');
+  t.click('#b3Menu');
+  setG('cc', 'in3NS', 1);
+  ok('M one stiffener is refused', t.S().opts.g.cc.nS === 0 && /3 or more stiffeners/.test(t.text('toast3')), t.text('toast3'));
+  setG('cc', 'in3NS', 3); ok('M three are taken', t.S().opts.g.cc.nS === 3);
+  setG('pon', 'sel3Mat', 'alu'); t.click('#model3 [data-x3]');
+  t.click('#b3Solve'); t.click('#b3Details');
+  const body = t.text('det3Body');
+  ok('M the result names the material of each member', /pontoons aluminium 5083/i.test(body) && /centre column steel s355/i.test(body), body.slice(0, 600));
+  t.click('#details3 [data-x3]');
+  ok('M no errors', t.errors.length === 0, t.errors);
+  t.close();
+  t = open(O({ storage: { 'femsketch3d.v1': '{"v":1,"open":true,"opts":{"g":{"oc":{"nS":2}}}}' } })); await t.wait(120);
+  ok('M two stiffeners saved by hand become three', t.S().opts.g.oc.nS === 3 && t.errors.length === 0, JSON.stringify(t.S().opts.g.oc));
+  t.close();
+  }
 
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
