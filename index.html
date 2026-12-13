@@ -141,6 +141,36 @@ table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes
 @media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}.c3{padding:0 8px}}
 @media (orientation:landscape) and (max-height:500px){#opts3{padding-top:4px;padding-bottom:4px}#tools3{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools3 button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
 
+/* FEM Sketch: the plate, shell and solid examples. Added on top of the 2D app's and the floater's styles. */
+#cvS{position:absolute;top:0;left:0;width:100%;height:100%;display:none;touch-action:none}
+#ovS{position:absolute;top:0;left:0;width:100%;height:100%;display:none;pointer-events:none}
+#app.m3s #cvS,#app.m3s #ovS{display:block}
+#app.m3s #cv{visibility:hidden}
+#app.m3s #opts,#app.m3s #tools,#app.m3s #toast,#app.m3s #fit,#app.m3s #bUndo,#app.m3s #bRedo,#app.m3s #bFit,#app.m3s #bMenu,#app.m3s #b3Open{display:none!important}
+#app:not(.m3s) #optsS,#app:not(.m3s) #toolsS,#app:not(.m3s) #bSBack,#app:not(.m3s) #bSFit,#app:not(.m3s) #bSMenu{display:none!important}
+#app.m3s #top .brand{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#optsS{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);padding:8px 10px;padding-left:calc(10px + env(safe-area-inset-left,0px));padding-right:calc(10px + env(safe-area-inset-right,0px))}
+#toolsS{flex:0 0 auto;display:flex;gap:2px;background:var(--panel);border-top:1px solid var(--line);padding:6px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px));padding-left:calc(6px + env(safe-area-inset-left,0px));padding-right:calc(6px + env(safe-area-inset-right,0px))}
+#toolsS button{flex:1 1 0;min-width:0;min-height:54px;border:0;background:transparent;color:var(--muted);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;padding:0}
+#toolsS button.on{color:var(--accent);background:var(--accent-soft)}
+#toolsS svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#toolsS #bSSolve{background:var(--accent);color:var(--on-accent);font-weight:600}
+#toolsS #bSSolve svg{fill:currentColor;stroke:none}
+/* the message sits under the header and above any open sheet */
+#toastS{position:fixed;top:calc(62px + env(safe-area-inset-top,0px));left:10px;right:10px;margin:0 auto;max-width:440px;background:rgba(17,24,39,.94);color:#fff;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.3;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:30;pointer-events:none}
+#toastS.warn{background:#92400e}
+#optsS .stepper span.wS{min-width:150px}
+#optsS .btnsS{display:flex;flex-wrap:wrap;gap:6px}
+#optsS .chip{font-size:14.5px;padding:0 12px}
+#optsS .dirs .chip{min-width:46px;padding:0 8px}
+#optsS .resmax{flex:0 1 auto}
+#optsS #resSMax{flex:1 1 auto}
+#modelS .btn.cur{border-color:var(--accent);color:var(--accent);font-weight:600}
+#modelS .btn:disabled{opacity:.4}
+/* a sticky box is placed from the inside of the sheet's padding, so it is pulled up by that padding to sit at the very top */
+#modelS .head,#detailsS .head{position:sticky;top:-14px;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
+@media (orientation:landscape) and (max-height:500px){#optsS{padding-top:4px;padding-bottom:4px}#toolsS{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#toolsS button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+
 </style>
 </head>
 <body>
@@ -1896,7 +1926,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
     if (!raf || modeLoop) return;
     var last = null;
     modeLoop = raf(function tick(t) {
-      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)m3d(\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet or the 3D screen covers it
+      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)m3[ds](\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet or the 3D screen covers it
       if (last !== null) ui.phase += Math.max(0, Math.min(0.1, (t - last) / 1000)) * 2 * PI / MODE_BEAT;
       last = t; draw();
       modeLoop = raf(tick);
@@ -3733,6 +3763,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
   function open() {
+    if (window.FEMSketchS && window.FEMSketchS.ui.on) window.FEMSketchS.close();
     if (ui.on) return;
     ui.on = true; $('app').classList.add('m3d');
     var b = document.querySelector('#top .brand'); if (b) { brand0 = b.textContent; b.textContent = '3D floater'; }
@@ -3758,6 +3789,2075 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   catch (err) { if (window.console) console.error(err); }
   window.FEMSketch3D = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, solve: solve, setMode: setMode, tap: tap, fit: fitView, draw: frame, runModes: runModes,
     model: function () { return M; }, skin: function () { return SK; }, setClip: function (c) { for (var k in c) if (has(S.clip, k)) S.clip[k] = c[k]; setClip(); sync(); }, clipValues: function () { return C; }, box: function () { return BB; }, MATS: MATS, EXAMPLE: EXAMPLE, screen: function (v) { return [sx(v), sy(v)]; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, FEM3: FEM3 };
+})();
+
+</script>
+<script>
+/* FEM Sketch shells and solids core: a flat four-node shell element (MITC4 bending and shear, a membrane with incompatible modes,
+   a small drilling stiffness), an eight-node brick with incompatible modes, a profile (skyline) solver with renumbering,
+   loads, stresses at element centres, and vibration modes. Pure functions, no DOM. Units inside: metres, newtons, pascals, kilograms. */
+var FEMS = (function () {
+  'use strict';
+  var sqrt = Math.sqrt, abs = Math.abs, GP = 1 / sqrt(3);
+  var KD = 0.02;      // drilling stiffness as a share of G*t: results move by well under 1 % between 0.002 and 0.2
+  var CAP = 1.2e9;    // largest factorisation accepted, in multiply-adds (about a second on a laptop, a few on a phone)
+
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function unit(a) { var n = sqrt(dot(a, a)); return [a[0] / n, a[1] / n, a[2] / n]; }
+
+  /* ---------- small dense helpers ---------- */
+  function chol(A, n) {   // in place, lower triangle; false if the matrix is not positive definite
+    for (var j = 0; j < n; j++) {
+      var s = A[j * n + j], k, i;
+      for (k = 0; k < j; k++) s -= A[j * n + k] * A[j * n + k];
+      if (!(s > 0)) return false;
+      var l = sqrt(s); A[j * n + j] = l;
+      for (i = j + 1; i < n; i++) { var t = A[i * n + j]; for (k = 0; k < j; k++) t -= A[i * n + k] * A[j * n + k]; A[i * n + j] = t / l; }
+    }
+    return true;
+  }
+  function cholSolve(A, n, x, o, st) {   // x[o + i*st], i = 0..n-1
+    var i, k, s; o = o || 0; st = st || 1;
+    for (i = 0; i < n; i++) { s = x[o + i * st]; for (k = 0; k < i; k++) s -= A[i * n + k] * x[o + k * st]; x[o + i * st] = s / A[i * n + i]; }
+    for (i = n - 1; i >= 0; i--) { s = x[o + i * st]; for (k = i + 1; k < n; k++) s -= A[k * n + i] * x[o + k * st]; x[o + i * st] = s / A[i * n + i]; }
+  }
+  /* Eigenvalues and vectors of a small symmetric matrix (cyclic Jacobi). Vectors are the columns of V. */
+  function jacobi(A, n) {
+    var V = new Float64Array(n * n), i, j, k, sweep;
+    for (i = 0; i < n; i++) V[i * n + i] = 1;
+    for (sweep = 0; sweep < 60; sweep++) {
+      var off = 0, dg = 0;
+      for (i = 0; i < n; i++) { dg += A[i * n + i] * A[i * n + i]; for (j = i + 1; j < n; j++) off += A[i * n + j] * A[i * n + j]; }
+      if (!(off > 1e-28 * dg)) break;
+      for (i = 0; i < n - 1; i++) for (j = i + 1; j < n; j++) {
+        var apq = A[i * n + j]; if (apq === 0) continue;
+        var th = (A[j * n + j] - A[i * n + i]) / (2 * apq), t = (th >= 0 ? 1 : -1) / (abs(th) + sqrt(th * th + 1)), c = 1 / sqrt(t * t + 1), s = t * c;
+        for (k = 0; k < n; k++) { var akp = A[k * n + i], akq = A[k * n + j]; A[k * n + i] = c * akp - s * akq; A[k * n + j] = s * akp + c * akq; }
+        for (k = 0; k < n; k++) { var apk = A[i * n + k], aqk = A[j * n + k]; A[i * n + k] = c * apk - s * aqk; A[j * n + k] = s * apk + c * aqk; }
+        for (k = 0; k < n; k++) { var vkp = V[k * n + i], vkq = V[k * n + j]; V[k * n + i] = c * vkp - s * vkq; V[k * n + j] = s * vkp + c * vkq; }
+      }
+    }
+    var w = []; for (i = 0; i < n; i++) w.push(A[i * n + i]);
+    return { w: w, V: V };
+  }
+  /* C (n x m) += w * B' D A, where B is r rows of length n, A is r rows of length m and D is r x r. T is scratch of r*m. */
+  function btda(C, n, m, B, A, r, D, w, T) {
+    var i, j, k, s;
+    for (k = 0; k < r; k++) for (j = 0; j < m; j++) { s = 0; for (i = 0; i < r; i++) s += D[k * r + i] * A[i * m + j]; T[k * m + j] = s * w; }
+    for (k = 0; k < r; k++) for (i = 0; i < n; i++) {
+      var b = B[k * n + i]; if (b === 0) continue;
+      var o = i * m, p = k * m; for (j = 0; j < m; j++) C[o + j] += b * T[p + j];
+    }
+  }
+  /* K (n x n) -= Kua * inv(Kaa) * Kua', with Kua n x m and Kaa m x m (symmetric positive definite). Returns S = inv(Kaa) Kua' (m x n). */
+  function condense(K, n, Kua, Kaa, m) {
+    var S = new Float64Array(m * n), i, j, k;
+    if (!chol(Kaa, m)) throw new Error('element is badly shaped');
+    for (j = 0; j < n; j++) { for (i = 0; i < m; i++) S[i * n + j] = Kua[j * m + i]; cholSolve(Kaa, m, S, j, n); }
+    for (i = 0; i < n; i++) for (k = 0; k < m; k++) { var a = Kua[i * m + k]; if (a === 0) continue; for (j = 0; j < n; j++) K[i * n + j] -= a * S[k * n + j]; }
+    return S;
+  }
+  /* Turn an element matrix from local to global axes: every node carries `nv` three-vectors, R holds the local axes in its rows. */
+  function rotate(K, n, R) {
+    var nb = n / 3, a, b, i, j, k, T = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (a = 0; a < nb; a++) for (b = 0; b < nb; b++) {
+      for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) { var s = 0; for (k = 0; k < 3; k++) s += K[(3 * a + i) * n + 3 * b + k] * R[k * 3 + j]; T[i * 3 + j] = s; }
+      for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) { var s2 = 0; for (k = 0; k < 3; k++) s2 += R[k * 3 + i] * T[k * 3 + j]; K[(3 * a + i) * n + 3 * b + j] = s2; }
+    }
+  }
+
+  /* ---------- the shell element ----------
+     Local axes: x from the middle of side 4-1 to the middle of side 2-3 (in the element's plane), z square to the element, y = z cross x.
+     Local unknowns per node: u v w and the rotation vector rx ry rz. A point at height z above the mid-surface moves by u + z*ry, v - z*rx. */
+  var XI = [-1, 1, 1, -1], ET = [-1, -1, 1, 1];
+  function frame4(X) {
+    var n = unit(cross([X[6] - X[0], X[7] - X[1], X[8] - X[2]], [X[9] - X[3], X[10] - X[4], X[11] - X[5]]));
+    var e1 = [X[3] + X[6] - X[0] - X[9], X[4] + X[7] - X[1] - X[10], X[5] + X[8] - X[2] - X[11]], dp = dot(e1, n);
+    e1 = unit([e1[0] - dp * n[0], e1[1] - dp * n[1], e1[2] - dp * n[2]]);
+    var e2 = cross(n, e1), c = [(X[0] + X[3] + X[6] + X[9]) / 4, (X[1] + X[4] + X[7] + X[10]) / 4, (X[2] + X[5] + X[8] + X[11]) / 4], x = [], y = [], warp = 0;
+    for (var i = 0; i < 4; i++) {
+      var r = [X[3 * i] - c[0], X[3 * i + 1] - c[1], X[3 * i + 2] - c[2]];
+      x.push(dot(r, e1)); y.push(dot(r, e2)); warp = Math.max(warp, abs(dot(r, n)));
+    }
+    return { R: [e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], n[0], n[1], n[2]], x: x, y: y, c: c, warp: warp };
+  }
+  /* Shape functions and their derivatives at (xi, et) of a flat quad with corner coordinates x, y. */
+  function sh4(xi, et, x, y) {
+    var N = [], dx = [], de = [], i, a = 0, b = 0, c = 0, d = 0;
+    for (i = 0; i < 4; i++) {
+      N.push(0.25 * (1 + XI[i] * xi) * (1 + ET[i] * et)); dx.push(0.25 * XI[i] * (1 + ET[i] * et)); de.push(0.25 * ET[i] * (1 + XI[i] * xi));
+      a += dx[i] * x[i]; b += dx[i] * y[i]; c += de[i] * x[i]; d += de[i] * y[i];
+    }
+    var det = a * d - b * c, Nx = [], Ny = [];
+    for (i = 0; i < 4; i++) { Nx.push((d * dx[i] - b * de[i]) / det); Ny.push((-c * dx[i] + a * de[i]) / det); }
+    return { N: N, dx: dx, de: de, J: [a, b, c, d], det: det, Nx: Nx, Ny: Ny };
+  }
+  /* The covariant shear strain along xi (which = 0) or eta (which = 1) at a point, as a row over the 24 local unknowns. */
+  function tie(xi, et, which, x, y) {
+    var s = sh4(xi, et, x, y), r = new Float64Array(24), d = which ? s.de : s.dx, jx = s.J[2 * which], jy = s.J[2 * which + 1];
+    for (var i = 0; i < 4; i++) { r[6 * i + 2] = d[i]; r[6 * i + 4] = s.N[i] * jx; r[6 * i + 3] = -s.N[i] * jy; }
+    return r;
+  }
+  function shellD(E, nu, t) {
+    var cm = E * t / (1 - nu * nu), cb = cm * t * t / 12, G = E / (2 * (1 + nu));
+    return { Dm: [cm, cm * nu, 0, cm * nu, cm, 0, 0, 0, cm * (1 - nu) / 2], Db: [cb, cb * nu, 0, cb * nu, cb, 0, 0, 0, cb * (1 - nu) / 2], ks: 5 / 6 * G * t, G: G };
+  }
+  /* Stiffness of one shell element in global axes (24 x 24), and the integrals of Ni*Nj over its area (4 x 4) for the mass. */
+  function shellK(X, E, nu, t, kd) {
+    var f = frame4(X), x = f.x, y = f.y, D = shellD(E, nu, t), i, j, g;
+    if (kd === undefined) kd = KD;
+    var K = new Float64Array(576), Kma = new Float64Array(96), Kaa = new Float64Array(16), T = new Float64Array(72), mm = new Float64Array(16), area = 0;
+    var s0 = sh4(0, 0, x, y), j0 = s0.det, J0 = s0.J;
+    var gA = tie(0, 1, 0, x, y), gC = tie(0, -1, 0, x, y), gB = tie(-1, 0, 1, x, y), gD = tie(1, 0, 1, x, y);
+    var Bm = new Float64Array(72), Bb = new Float64Array(72), Bs = new Float64Array(48), Ba = new Float64Array(12), Ds = [D.ks, 0, 0, D.ks], rd = new Float64Array(24), one = [1];
+    for (g = 0; g < 4; g++) {
+      var xi = XI[g] * GP, et = ET[g] * GP, s = sh4(xi, et, x, y), w = s.det, J = s.J;
+      Bm.fill(0); Bb.fill(0); Ba.fill(0);
+      for (i = 0; i < 4; i++) {
+        var o = 6 * i;
+        Bm[o] = s.Nx[i]; Bm[24 + o + 1] = s.Ny[i]; Bm[48 + o] = s.Ny[i]; Bm[48 + o + 1] = s.Nx[i];
+        Bb[o + 4] = s.Nx[i]; Bb[24 + o + 3] = -s.Ny[i]; Bb[48 + o + 4] = s.Ny[i]; Bb[48 + o + 3] = -s.Nx[i];
+        rd[o] = 0.5 * s.Ny[i]; rd[o + 1] = -0.5 * s.Nx[i]; rd[o + 5] = s.N[i];
+      }
+      /* assumed shear: covariant strains taken from the side middles, then turned to x, y */
+      for (i = 0; i < 24; i++) {
+        var gx = 0.5 * (1 + et) * gA[i] + 0.5 * (1 - et) * gC[i], ge = 0.5 * (1 + xi) * gD[i] + 0.5 * (1 - xi) * gB[i];
+        Bs[i] = (J[3] * gx - J[1] * ge) / w; Bs[24 + i] = (-J[2] * gx + J[0] * ge) / w;
+      }
+      /* incompatible modes 1 - xi^2 and 1 - eta^2 for u and for v, with the centre Jacobian so that a constant strain is still exact */
+      var q = j0 / w, m1 = -2 * xi * q / j0, m2 = -2 * et * q / j0;
+      var d1x = J0[3] * m1, d2x = -J0[1] * m2, d1y = -J0[2] * m1, d2y = J0[0] * m2;
+      Ba[0] = d1x; Ba[1] = d2x; Ba[4 + 2] = d1y; Ba[4 + 3] = d2y; Ba[8] = d1y; Ba[8 + 1] = d2y; Ba[8 + 2] = d1x; Ba[8 + 3] = d2x;
+      btda(K, 24, 24, Bm, Bm, 3, D.Dm, w, T); btda(K, 24, 24, Bb, Bb, 3, D.Db, w, T); btda(K, 24, 24, Bs, Bs, 2, Ds, w, T);
+      btda(Kma, 24, 4, Bm, Ba, 3, D.Dm, w, T); btda(Kaa, 4, 4, Ba, Ba, 3, D.Dm, w, T);
+      one[0] = kd * D.G * t; btda(K, 24, 24, rd, rd, 1, one, w, T);
+      for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) mm[i * 4 + j] += w * s.N[i] * s.N[j];
+      area += w;
+    }
+    condense(K, 24, Kma, Kaa, 4);
+    rotate(K, 24, f.R);
+    return { K: K, mm: mm, area: area, f: f };
+  }
+  /* Membrane forces N (N/m), moments M (N) and shear forces Q (N/m) at the centre of a shell element, in its local axes, for global nodal values ue (24). */
+  function shellCentre(X, ue, E, nu, t) {
+    var f = frame4(X), R = f.R, s = sh4(0, 0, f.x, f.y), D = shellD(E, nu, t), ul = new Float64Array(24), i, k;
+    for (i = 0; i < 8; i++) for (k = 0; k < 3; k++) ul[3 * i + k] = R[3 * k] * ue[3 * i] + R[3 * k + 1] * ue[3 * i + 1] + R[3 * k + 2] * ue[3 * i + 2];
+    var e = [0, 0, 0], c = [0, 0, 0];
+    for (i = 0; i < 4; i++) {
+      var o = 6 * i;
+      e[0] += s.Nx[i] * ul[o]; e[1] += s.Ny[i] * ul[o + 1]; e[2] += s.Ny[i] * ul[o] + s.Nx[i] * ul[o + 1];
+      c[0] += s.Nx[i] * ul[o + 4]; c[1] -= s.Ny[i] * ul[o + 3]; c[2] += s.Ny[i] * ul[o + 4] - s.Nx[i] * ul[o + 3];
+    }
+    var gA = tie(0, 1, 0, f.x, f.y), gC = tie(0, -1, 0, f.x, f.y), gB = tie(-1, 0, 1, f.x, f.y), gD = tie(1, 0, 1, f.x, f.y), gx = 0, ge = 0;
+    for (i = 0; i < 24; i++) { gx += 0.5 * (gA[i] + gC[i]) * ul[i]; ge += 0.5 * (gB[i] + gD[i]) * ul[i]; }
+    var J = s.J, Dm = D.Dm, Db = D.Db;
+    return { N: [Dm[0] * e[0] + Dm[1] * e[1], Dm[3] * e[0] + Dm[4] * e[1], Dm[8] * e[2]], M: [Db[0] * c[0] + Db[1] * c[1], Db[3] * c[0] + Db[4] * c[1], Db[8] * c[2]],
+      Q: [D.ks * (J[3] * gx - J[1] * ge) / s.det, D.ks * (-J[2] * gx + J[0] * ge) / s.det], R: R };
+  }
+
+  /* ---------- the brick element ---------- */
+  var SG = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+  function sh8(p, X) {
+    var N = [], d = [[], [], []], J = [0, 0, 0, 0, 0, 0, 0, 0, 0], i, k, c;
+    for (i = 0; i < 8; i++) {
+      var a = 1 + SG[i][0] * p[0], b = 1 + SG[i][1] * p[1], e = 1 + SG[i][2] * p[2];
+      N.push(0.125 * a * b * e); d[0].push(0.125 * SG[i][0] * b * e); d[1].push(0.125 * SG[i][1] * a * e); d[2].push(0.125 * SG[i][2] * a * b);
+      for (k = 0; k < 3; k++) for (c = 0; c < 3; c++) J[k * 3 + c] += d[k][i] * X[3 * i + c];   // J[k][c] = d x_c / d xi_k
+    }
+    var det = J[0] * (J[4] * J[8] - J[5] * J[7]) - J[1] * (J[3] * J[8] - J[5] * J[6]) + J[2] * (J[3] * J[7] - J[4] * J[6]);
+    var I = [(J[4] * J[8] - J[5] * J[7]) / det, (J[2] * J[7] - J[1] * J[8]) / det, (J[1] * J[5] - J[2] * J[4]) / det,
+      (J[5] * J[6] - J[3] * J[8]) / det, (J[0] * J[8] - J[2] * J[6]) / det, (J[2] * J[3] - J[0] * J[5]) / det,
+      (J[3] * J[7] - J[4] * J[6]) / det, (J[1] * J[6] - J[0] * J[7]) / det, (J[0] * J[4] - J[1] * J[3]) / det];
+    var g = [[], [], []];   // derivatives along x, y, z: g[c][i] = sum over k of inv(J)[c][k] * d[k][i]
+    for (i = 0; i < 8; i++) for (c = 0; c < 3; c++) g[c].push(I[c * 3] * d[0][i] + I[c * 3 + 1] * d[1][i] + I[c * 3 + 2] * d[2][i]);
+    return { N: N, det: det, I: I, g: g };
+  }
+  function solidD(E, nu) {
+    var l = E * nu / ((1 + nu) * (1 - 2 * nu)), mu = E / (2 * (1 + nu)), D = new Float64Array(36), i, j;
+    for (i = 0; i < 3; i++) { for (j = 0; j < 3; j++) D[i * 6 + j] = l; D[i * 7] += 2 * mu; D[(i + 3) * 7] = mu; }
+    return D;
+  }
+  /* Strain rows (xx, yy, zz, xy, yz, zx) for n "nodes" with derivative lists g[0..2]. */
+  function bmat(B, n, g) {
+    B.fill(0); var w = 3 * n;
+    for (var i = 0; i < n; i++) {
+      var o = 3 * i, gx = g[0][i], gy = g[1][i], gz = g[2][i];
+      B[o] = gx; B[w + o + 1] = gy; B[2 * w + o + 2] = gz; B[3 * w + o] = gy; B[3 * w + o + 1] = gx; B[4 * w + o + 1] = gz; B[4 * w + o + 2] = gy; B[5 * w + o] = gz; B[5 * w + o + 2] = gx;
+    }
+  }
+  /* Stiffness of one brick (24 x 24) with nine incompatible modes condensed out, and the integrals of Ni*Nj over its volume (8 x 8). */
+  function solidK(X, E, nu) {
+    var D = solidD(E, nu), K = new Float64Array(576), Kua = new Float64Array(216), Kaa = new Float64Array(81), mm = new Float64Array(64), T = new Float64Array(144), vol = 0;
+    var s0 = sh8([0, 0, 0], X), B = new Float64Array(144), Ga = new Float64Array(54), g, i, j, c;
+    for (g = 0; g < 8; g++) {
+      var p = [SG[g][0] * GP, SG[g][1] * GP, SG[g][2] * GP], s = sh8(p, X), w = s.det, q = s0.det / w, dm = [[], [], []];
+      /* mode k is 1 - xi_k^2: its derivative along x_c is inv(J0)[c][k] * (-2 xi_k) * j0/j */
+      for (c = 0; c < 3; c++) for (i = 0; i < 3; i++) dm[c].push(s0.I[c * 3 + i] * (-2 * p[i]) * q);
+      bmat(B, 8, s.g); bmat(Ga, 3, dm);
+      btda(K, 24, 24, B, B, 6, D, w, T); btda(Kua, 24, 9, B, Ga, 6, D, w, T); btda(Kaa, 9, 9, Ga, Ga, 6, D, w, T);
+      for (i = 0; i < 8; i++) for (j = 0; j < 8; j++) mm[i * 8 + j] += w * s.N[i] * s.N[j];
+      vol += w;
+    }
+    condense(K, 24, Kua, Kaa, 9);
+    return { K: K, mm: mm, vol: vol };
+  }
+  /* Stress (xx, yy, zz, xy, yz, zx) at the centre of a brick for nodal values ue (24). The incompatible modes add nothing there. */
+  function solidCentre(X, ue, E, nu) {
+    var s = sh8([0, 0, 0], X), D = solidD(E, nu), e = [0, 0, 0, 0, 0, 0], i, j, out = [];
+    for (i = 0; i < 8; i++) {
+      var gx = s.g[0][i], gy = s.g[1][i], gz = s.g[2][i], u = ue[3 * i], v = ue[3 * i + 1], w = ue[3 * i + 2];
+      e[0] += gx * u; e[1] += gy * v; e[2] += gz * w; e[3] += gy * u + gx * v; e[4] += gz * v + gy * w; e[5] += gz * u + gx * w;
+    }
+    for (i = 0; i < 6; i++) { var a = 0; for (j = 0; j < 6; j++) a += D[i * 6 + j] * e[j]; out.push(a); }
+    return out;
+  }
+
+  /* ---------- the model ----------
+     model: { kind: 'shell' | 'solid', X: Float64Array(3*nn), conn: Int32Array(nen*ne), mat: [{E, nu, rho, t}], emat: Uint8Array(ne) }
+     A shell node has six unknowns (three movements, three rotations), a brick node three. */
+  function dims(model) { var nen = model.kind === 'shell' ? 4 : 8; return { nen: nen, nd: model.kind === 'shell' ? 6 : 3, nn: model.X.length / 3, ne: model.conn.length / nen }; }
+  function elemX(model, e, nen) {
+    var X = new Float64Array(3 * nen), c = model.conn, P = model.X;
+    for (var i = 0; i < nen; i++) { var n = c[e * nen + i]; X[3 * i] = P[3 * n]; X[3 * i + 1] = P[3 * n + 1]; X[3 * i + 2] = P[3 * n + 2]; }
+    return X;
+  }
+  function elemK(model, e) {
+    var m = model.mat[model.emat ? model.emat[e] : 0];
+    if (model.kind === 'shell') { var s = shellK(elemX(model, e, 4), m.E, m.nu, m.t, model.kd); return { K: s.K, mm: s.mm, mt: m.rho * m.t, mr: m.rho * m.t * m.t * m.t / 12, nz: [s.f.R[6], s.f.R[7], s.f.R[8]], size: s.area, warp: s.f.warp }; }
+    var b = solidK(elemX(model, e, 8), m.E, m.nu); return { K: b.K, mm: b.mm, mt: m.rho, mr: 0, nz: null, size: b.vol, warp: 0 };
+  }
+
+  /* ---------- numbering and the profile ---------- */
+  function neighbours(model) {
+    var D = dims(model), nn = D.nn, nen = D.nen, conn = model.conn, cnt = new Int32Array(nn + 1), i, e, k;
+    for (i = 0; i < conn.length; i++) cnt[conn[i] + 1]++;
+    for (i = 0; i < nn; i++) cnt[i + 1] += cnt[i];
+    var pos = cnt.slice(0, nn), el = new Int32Array(conn.length);
+    for (e = 0; e < D.ne; e++) for (k = 0; k < nen; k++) el[pos[conn[e * nen + k]]++] = e;
+    var mark = new Int32Array(nn).fill(-1), ptr = new Int32Array(nn + 1), list = [];
+    for (i = 0; i < nn; i++) {
+      mark[i] = i;
+      for (k = cnt[i]; k < cnt[i + 1]; k++) for (var q = 0; q < nen; q++) { var m = conn[el[k] * nen + q]; if (mark[m] !== i) { mark[m] = i; list.push(m); } }
+      ptr[i + 1] = list.length;
+    }
+    return { ptr: ptr, list: Int32Array.from(list) };
+  }
+  /* Reverse Cuthill-McKee order of the nodes. */
+  function rcm(nn, A) {
+    var ptr = A.ptr, list = A.list, deg = new Int32Array(nn), order = new Int32Array(nn), level = new Int32Array(nn), done = new Uint8Array(nn), count = 0, i, k;
+    for (i = 0; i < nn; i++) deg[i] = ptr[i + 1] - ptr[i];
+    function bfs(start, out, o0) {   // breadth first from start over nodes not yet done; returns the number reached, levels in `level`
+      var head = o0, tail = o0; out[tail++] = start; level[start] = 0; var stamp = [start]; done[start] = 2;
+      while (head < tail) {
+        var v = out[head++], nb = [];
+        for (k = ptr[v]; k < ptr[v + 1]; k++) { var m = list[k]; if (!done[m]) { done[m] = 2; level[m] = level[v] + 1; nb.push(m); stamp.push(m); } }
+        nb.sort(function (a, b) { return deg[a] - deg[b] || a - b; });
+        for (k = 0; k < nb.length; k++) out[tail++] = nb[k];
+      }
+      return { n: tail - o0, stamp: stamp };
+    }
+    var tmp = new Int32Array(nn);
+    for (;;) {
+      var start = -1;
+      for (i = 0; i < nn; i++) if (!done[i] && (start < 0 || deg[i] < deg[start])) start = i;
+      if (start < 0) break;
+      /* walk to a node at the far end of the piece, so that the levels are short */
+      for (var round = 0, ecc = -1; round < 6; round++) {
+        var r = bfs(start, tmp, 0), last = tmp[r.n - 1], far = level[last], best = last;
+        for (i = r.n - 1; i >= 0 && level[tmp[i]] === far; i--) if (deg[tmp[i]] < deg[best]) best = tmp[i];
+        for (i = 0; i < r.stamp.length; i++) done[r.stamp[i]] = 0;
+        if (far <= ecc) break;
+        ecc = far; start = best;
+      }
+      var res = bfs(start, order, count);
+      for (i = 0; i < res.stamp.length; i++) done[res.stamp[i]] = 1;
+      count += res.n;
+    }
+    for (i = 0, k = nn - 1; i < k; i++, k--) { var t = order[i]; order[i] = order[k]; order[k] = t; }
+    return order;
+  }
+  /* Equation numbers for the unknowns that are not held, following a node order, and the profile of the matrix. */
+  function number(model, fix, order) {
+    var D = dims(model), nd = D.nd, nen = D.nen, eq = new Int32Array(D.nn * nd).fill(-1), n = 0, i, d, e, k;
+    for (i = 0; i < D.nn; i++) { var nodeI = order ? order[i] : i; for (d = 0; d < nd; d++) if (!fix[nodeI * nd + d]) eq[nodeI * nd + d] = n++; }
+    var first = new Int32Array(n), conn = model.conn;
+    for (i = 0; i < n; i++) first[i] = i;
+    for (e = 0; e < D.ne; e++) {
+      var lo = n;
+      for (k = 0; k < nen; k++) for (d = 0; d < nd; d++) { var q = eq[conn[e * nen + k] * nd + d]; if (q >= 0 && q < lo) lo = q; }
+      for (k = 0; k < nen; k++) for (d = 0; d < nd; d++) { var q2 = eq[conn[e * nen + k] * nd + d]; if (q2 >= 0 && lo < first[q2]) first[q2] = lo; }
+    }
+    var ptr = new Float64Array(n + 1), work = 0;
+    for (i = 0; i < n; i++) { var h = i - first[i]; ptr[i + 1] = ptr[i] + h + 1; work += h * h / 2; }
+    return { eq: eq, n: n, first: first, ptr: ptr, size: ptr[n], work: work };
+  }
+  /* The cheaper of the model's own node order and the Cuthill-McKee order. */
+  function numbering(model, fix) {
+    var a = number(model, fix, null), b = number(model, fix, rcm(dims(model).nn, neighbours(model)));
+    return b.work < a.work ? b : a;
+  }
+
+  /* ---------- profile storage: row i holds columns first[i] .. i ---------- */
+  function assemble(model, num, shift) {
+    var D = dims(model), nd = D.nd, nen = D.nen, ned = nd * nen, val = new Float64Array(num.size), eq = num.eq, ptr = num.ptr, first = num.first, conn = model.conn, e, a, b, idx = new Int32Array(ned), warp = 0;
+    var cache = shift === undefined ? null : [];
+    for (e = 0; e < D.ne; e++) {
+      var el = elemK(model, e), K = el.K;
+      if (el.warp > warp) warp = el.warp;
+      for (a = 0; a < nen; a++) for (b = 0; b < nd; b++) idx[a * nd + b] = eq[conn[e * nen + a] * nd + b];
+      if (shift) {   // K + shift * M
+        for (a = 0; a < nen; a++) for (b = 0; b < nen; b++) {
+          var m = el.mm[a * nen + b] * shift, c, d2;
+          for (c = 0; c < 3; c++) K[(a * nd + c) * ned + b * nd + c] += m * el.mt;
+          if (nd === 6) for (c = 0; c < 3; c++) for (d2 = 0; d2 < 3; d2++) K[(a * nd + 3 + c) * ned + b * nd + 3 + d2] += m * el.mr * ((c === d2 ? 1 : 0) - el.nz[c] * el.nz[d2]);
+        }
+      }
+      for (a = 0; a < ned; a++) { var ia = idx[a]; if (ia < 0) continue; var base = ptr[ia] - first[ia]; for (b = 0; b < ned; b++) { var ib = idx[b]; if (ib >= 0 && ib <= ia) val[base + ib] += K[a * ned + b]; } }
+      if (cache) cache.push({ mm: el.mm, mt: el.mt, mr: el.mr, nz: el.nz });
+    }
+    return { val: val, mass: cache, warp: warp };
+  }
+  /* L D L' in place. Returns -1, or the equation whose pivot is not safely positive. */
+  function factor(val, num) {
+    var n = num.n, first = num.first, ptr = num.ptr, i, j, k;
+    for (i = 0; i < n; i++) {
+      var fi = first[i], pi = ptr[i] - fi, d0 = val[pi + i];
+      for (j = fi; j < i; j++) {
+        var fj = first[j], pj = ptr[j] - fj, s = val[pi + j];
+        for (k = fi > fj ? fi : fj; k < j; k++) s -= val[pi + k] * val[pj + k];
+        val[pi + j] = s;
+      }
+      var d = d0;
+      for (j = fi; j < i; j++) { var g = val[pi + j], l = g / val[ptr[j + 1] - 1]; val[pi + j] = l; d -= g * l; }
+      if (!(d > 1e-12 * abs(d0)) || !(d0 > 0)) return i;
+      val[pi + i] = d;
+    }
+    return -1;
+  }
+  function backsolve(val, num, x, o) {   // x[o .. o+n-1] in place
+    var n = num.n, first = num.first, ptr = num.ptr, i, k; o = o || 0;
+    for (i = 0; i < n; i++) { var fi = first[i], pi = ptr[i] - fi, s = x[o + i]; for (k = fi; k < i; k++) s -= val[pi + k] * x[o + k]; x[o + i] = s; }
+    for (i = 0; i < n; i++) x[o + i] /= val[ptr[i + 1] - 1];
+    for (i = n - 1; i >= 0; i--) { var f2 = first[i], p2 = ptr[i] - f2, xi = x[o + i]; if (xi !== 0) for (k = f2; k < i; k++) x[o + k] -= val[p2 + k] * xi; }
+  }
+
+  var MSG = {
+    empty: 'There is no model to solve.',
+    nosupport: 'Add at least one support: choose Support, then tap an edge or a face.',
+    noload: 'Add a load: choose Load, then tap a named edge or face, or switch on Own weight.',
+    held: 'The load sits only where the structure is held, so nothing moves. Free that edge or face, or put the load somewhere else.',
+    unstable: 'The model can still slide or turn as a whole, so it has no single answer. Hold it in every direction.',
+    illcond: 'The answer cannot be trusted: the supports may not hold the structure firmly, or the values are extreme. Hold more edges or faces, then check the thickness and the material.',
+    toobig: 'This mesh is too fine to solve on a phone. Choose a coarser mesh.'
+  };
+  function fail(code, extra) { var r = { ok: false, error: code, msg: MSG[code] }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
+
+  /* Forces in the nodes that go with nodal values U (K times U), element by element. */
+  function internal(model, U) {
+    var D = dims(model), nd = D.nd, nen = D.nen, ned = nd * nen, f = new Float64Array(U.length), conn = model.conn, e, a, b, ue = new Float64Array(ned), idx = new Int32Array(ned);
+    for (e = 0; e < D.ne; e++) {
+      var any = false;
+      for (a = 0; a < nen; a++) for (b = 0; b < nd; b++) { var q = conn[e * nen + a] * nd + b; idx[a * nd + b] = q; ue[a * nd + b] = U[q]; if (U[q] !== 0) any = true; }
+      if (!any) continue;
+      var K = elemK(model, e).K;
+      for (a = 0; a < ned; a++) { var s = 0; for (b = 0; b < ned; b++) s += K[a * ned + b] * ue[b]; f[idx[a]] += s; }
+    }
+    return f;
+  }
+  /* Solve K U = F with the unknowns marked in `fix` held at zero. fix: Uint8Array, F: Float64Array, both over all unknowns. */
+  function solve(model, fix, F, opt) {
+    var D = dims(model), nt = D.nn * D.nd, i, held = 0, loaded = false;
+    if (!D.nn || !D.ne) return fail('empty');
+    var any = false;
+    for (i = 0; i < nt; i++) { if (F[i] !== 0) any = true; if (fix[i]) held++; else if (F[i] !== 0) loaded = true; }
+    if (!held) return fail('nosupport');
+    if (!loaded) return fail(any ? 'held' : 'noload');
+    var num = numbering(model, fix);
+    if (num.work > ((opt && opt.cap) || CAP)) return fail('toobig', { work: num.work, n: num.n });
+    var A = assemble(model, num), bad = factor(A.val, num);
+    if (bad >= 0) return fail('unstable', { at: eqNode(num, bad, D.nd) });
+    var x = new Float64Array(num.n), U = new Float64Array(nt);
+    for (i = 0; i < nt; i++) if (num.eq[i] >= 0) x[num.eq[i]] = F[i];
+    backsolve(A.val, num, x);
+    for (i = 0; i < nt; i++) { if (num.eq[i] >= 0) U[i] = x[num.eq[i]]; if (!isFinite(U[i])) return fail('illcond'); }
+    /* what the supports carry, and how well the equations are met */
+    var fi = internal(model, U), R = new Float64Array(nt), res = 0, scale = 0;
+    for (i = 0; i < nt; i++) { if (fix[i]) { R[i] = fi[i] - F[i]; if (abs(R[i]) > scale) scale = abs(R[i]); } else { var r = abs(fi[i] - F[i]); if (r > res) res = r; if (abs(F[i]) > scale) scale = abs(F[i]); } }
+    var out = { ok: true, U: U, R: R, residual: scale > 0 ? res / scale : 0, n: num.n, work: num.work, size: num.size, nNodes: D.nn, nElems: D.ne, warp: A.warp };
+    if (out.residual > 1e-5) return fail('illcond', { residual: out.residual });
+    return out;
+  }
+  function eqNode(num, q, nd) { for (var i = 0; i < num.eq.length; i++) if (num.eq[i] === q) return (i / nd) | 0; return -1; }
+
+  /* ---------- loads ---------- */
+  /* Pressure on shell elements: p(x, y, z) in Pa, acting along the element's own normal (its local z). 2x2 points, so a pressure that varies is taken properly. */
+  function shellPressure(model, elems, p, F) {
+    for (var q = 0; q < elems.length; q++) {
+      var e = elems[q], X = elemX(model, e, 4), f = frame4(X), n = [f.R[6], f.R[7], f.R[8]], g, i;
+      for (g = 0; g < 4; g++) {
+        var s = sh4(XI[g] * GP, ET[g] * GP, f.x, f.y), pt = [0, 0, 0];
+        for (i = 0; i < 4; i++) { pt[0] += s.N[i] * X[3 * i]; pt[1] += s.N[i] * X[3 * i + 1]; pt[2] += s.N[i] * X[3 * i + 2]; }
+        var pv = (typeof p === 'function' ? p(pt[0], pt[1], pt[2]) : p) * s.det;
+        for (i = 0; i < 4; i++) { var nd = model.conn[e * 4 + i] * 6; F[nd] += s.N[i] * pv * n[0]; F[nd + 1] += s.N[i] * pv * n[1]; F[nd + 2] += s.N[i] * pv * n[2]; }
+      }
+    }
+  }
+  /* A force per unit area with a fixed direction on shell elements (for example the weight of a roof per square metre): w = [wx, wy, wz] in Pa. */
+  function shellArea(model, elems, w, F) {
+    for (var q = 0; q < elems.length; q++) {
+      var e = elems[q], mm = shellK(elemX(model, e, 4), 1, 0, 1, 0).mm, i, j;   // only the integrals of Ni*Nj are used
+      for (i = 0; i < 4; i++) { var s = 0; for (j = 0; j < 4; j++) s += mm[i * 4 + j]; var nd = model.conn[e * 4 + i] * 6; F[nd] += s * w[0]; F[nd + 1] += s * w[1]; F[nd + 2] += s * w[2]; }
+    }
+  }
+  /* The four corner nodes of face f (0..5) of a brick, in an order that turns anticlockwise seen from outside. */
+  var FACE = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
+  /* Load on brick faces. faces: [[element, face], ...]. kind 'p': pressure p (Pa, or a function of x, y, z) pushing into the solid; kind 't': a force per unit area [tx, ty, tz]. Returns the area. */
+  function solidFace(model, faces, kind, val, F) {
+    var area = 0;
+    for (var q = 0; q < faces.length; q++) {
+      var e = faces[q][0], fc = FACE[faces[q][1]], n = [], P = [], g, i, k;
+      for (i = 0; i < 4; i++) { n.push(model.conn[e * 8 + fc[i]]); P.push([model.X[3 * n[i]], model.X[3 * n[i] + 1], model.X[3 * n[i] + 2]]); }
+      for (g = 0; g < 4; g++) {
+        var xi = XI[g] * GP, et = ET[g] * GP, N = [], a = [0, 0, 0], b = [0, 0, 0], pt = [0, 0, 0];
+        for (i = 0; i < 4; i++) {
+          N.push(0.25 * (1 + XI[i] * xi) * (1 + ET[i] * et));
+          for (k = 0; k < 3; k++) { a[k] += 0.25 * XI[i] * (1 + ET[i] * et) * P[i][k]; b[k] += 0.25 * ET[i] * (1 + XI[i] * xi) * P[i][k]; pt[k] += N[i] * P[i][k]; }
+        }
+        var c = cross(a, b), dA = sqrt(dot(c, c)), t;
+        if (kind === 'p') { var pv = typeof val === 'function' ? val(pt[0], pt[1], pt[2]) : val; t = [-pv * c[0], -pv * c[1], -pv * c[2]]; } else t = [val[0] * dA, val[1] * dA, val[2] * dA];
+        for (i = 0; i < 4; i++) for (k = 0; k < 3; k++) F[n[i] * 3 + k] += N[i] * t[k];
+        area += dA;
+      }
+    }
+    return area;
+  }
+  /* A force spread evenly along a chain of nodes (an edge): total [fx, fy, fz] in N. Works for shells (6 unknowns per node) and bricks (3). */
+  function edgeForce(model, chain, total, F) {
+    var nd = dims(model).nd, X = model.X, L = 0, i, k, len = [];
+    for (i = 0; i < chain.length - 1; i++) { var a = chain[i], b = chain[i + 1], l = Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]); len.push(l); L += l; }
+    if (!(L > 0)) { if (chain.length) for (k = 0; k < 3; k++) F[chain[0] * nd + k] += total[k]; return 0; }
+    for (i = 0; i < len.length; i++) for (k = 0; k < 3; k++) { var h = total[k] * len[i] / L / 2; F[chain[i] * nd + k] += h; F[chain[i + 1] * nd + k] += h; }
+    return L;
+  }
+  /* Weight: the mass of every element times g = [gx, gy, gz] (m/s2). */
+  function weight(model, g, F) {
+    var D = dims(model), nen = D.nen, nd = D.nd, e, i, j, mass = 0;
+    for (e = 0; e < D.ne; e++) {
+      var m = model.mat[model.emat ? model.emat[e] : 0], X = elemX(model, e, nen), mm = model.kind === 'shell' ? shellK(X, 1, 0, 1, 0).mm : solidK(X, 1, 0.25).mm, rho = model.kind === 'shell' ? m.rho * m.t : m.rho;
+      for (i = 0; i < nen; i++) { var s = 0; for (j = 0; j < nen; j++) s += mm[i * nen + j]; s *= rho; mass += s; var q = model.conn[e * nen + i] * nd; F[q] += s * g[0]; F[q + 1] += s * g[1]; F[q + 2] += s * g[2]; }
+    }
+    return mass;
+  }
+
+  /* ---------- values at element centres ---------- */
+  /* Shell: six numbers per element (Nx, Ny, Nxy, Mx, My, Mxy in the element's axes). Brick: the six stresses in global axes. */
+  function centres(model, U) {
+    var D = dims(model), nen = D.nen, nd = D.nd, out = new Float64Array(6 * D.ne), ue = new Float64Array(nen * nd), e, a, b;
+    for (e = 0; e < D.ne; e++) {
+      var m = model.mat[model.emat ? model.emat[e] : 0], X = elemX(model, e, nen);
+      for (a = 0; a < nen; a++) for (b = 0; b < nd; b++) ue[a * nd + b] = U[model.conn[e * nen + a] * nd + b];
+      if (model.kind === 'shell') { var c = shellCentre(X, ue, m.E, m.nu, m.t); out.set(c.N, 6 * e); out.set(c.M, 6 * e + 3); } else out.set(solidCentre(X, ue, m.E, m.nu), 6 * e);
+    }
+    return out;
+  }
+  function vonMises3(s) { return sqrt(0.5 * ((s[0] - s[1]) * (s[0] - s[1]) + (s[1] - s[2]) * (s[1] - s[2]) + (s[2] - s[0]) * (s[2] - s[0])) + 3 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5])); }
+  function vonMises2(sx, sy, txy) { return sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy); }
+
+  /* ---------- vibration modes ----------
+     Subspace iteration on K + shift*M (the small shift lets a model that is not held be solved too).
+     modesBegin sets it up, modesRound does one round and says whether it is finished, modesEnd gives the result,
+     so a screen can stay alive between rounds. modes() runs them in one go. */
+  function modesBegin(model, fix, want, opt) {
+    var D = dims(model), nd = D.nd, nen = D.nen, ned = nd * nen, i, e, a, b, c;
+    if (!D.nn || !D.ne) return fail('empty');
+    var num = numbering(model, fix), n = num.n;
+    if (!n) return fail('empty');
+    if (num.work > ((opt && opt.cap) || CAP)) return fail('toobig', { work: num.work, n: n });
+    /* a first pass for the sizes of K and M on the diagonal, to choose the shift */
+    var tk = 0, tm = 0;
+    for (e = 0; e < D.ne; e++) { var el = elemK(model, e); for (a = 0; a < nen; a++) for (c = 0; c < nd; c++) { var q0 = num.eq[model.conn[e * nen + a] * nd + c]; if (q0 >= 0) { tk += el.K[(a * nd + c) * (ned + 1)]; tm += el.mm[a * (nen + 1)] * (c < 3 ? el.mt : el.mr * (1 - el.nz[c - 3] * el.nz[c - 3])); } } }
+    if (!(tm > 0)) return fail('illcond');
+    var sig = 1e-7 * tk / tm, A = assemble(model, num, sig);
+    if (factor(A.val, num) >= 0) return fail('illcond');
+    var mass = A.mass, eqs = new Int32Array(D.ne * ned), total = 0;
+    for (e = 0; e < D.ne; e++) { for (a = 0; a < nen; a++) { for (c = 0; c < nd; c++) eqs[e * ned + a * nd + c] = num.eq[model.conn[e * nen + a] * nd + c]; for (b = 0; b < nen; b++) total += mass[e].mm[a * nen + b] * mass[e].mt; } }
+    want = Math.min(want || 10, n);
+    var q = Math.min(n, Math.max(2 * want, want + 8)), X = new Float64Array(n * q), seed = 12345;
+    for (i = 0; i < n * q; i++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; X[i] = seed / 0x7fffffff - 0.5; }
+    for (i = 0; i < n; i++) X[i] = 1;
+    return { ok: true, D: D, num: num, n: n, val: A.val, mass: mass, eqs: eqs, total: total, sig: sig, want: want, q: q, X: X, Y: new Float64Array(n * q), Z: new Float64Array(n * q), MY: new Float64Array(n * q),
+      mu: [], last: null, it: 0, conv: false, tol: (opt && opt.tol) || 1e-6, maxIt: (opt && opt.maxIt) || 40 };
+  }
+  function mulM(st, x, xo, y, yo) {   // y = M x for one vector (equation numbering)
+    var D = st.D, nd = D.nd, nen = D.nen, ned = nd * nen, n = st.n, eqs = st.eqs, mass = st.mass;
+    for (var z = 0; z < n; z++) y[yo + z] = 0;
+    for (var e = 0; e < D.ne; e++) {
+      var me = mass[e], mm = me.mm, o = e * ned;
+      for (var a = 0; a < nen; a++) for (var b = 0; b < nen; b++) {
+        var m = mm[a * nen + b]; if (m === 0) continue;
+        var pa = o + a * nd, pb = o + b * nd, c, ia, ib, mt = m * me.mt;
+        for (c = 0; c < 3; c++) { ia = eqs[pa + c]; ib = eqs[pb + c]; if (ia >= 0 && ib >= 0) y[yo + ia] += mt * x[xo + ib]; }
+        if (nd === 6) {   // a turn about the normal of a flat element carries no mass
+          var nz = me.nz, mr = m * me.mr, i3 = eqs[pb + 3], i4 = eqs[pb + 4], i5 = eqs[pb + 5], r0 = i3 >= 0 ? x[xo + i3] : 0, r1 = i4 >= 0 ? x[xo + i4] : 0, r2 = i5 >= 0 ? x[xo + i5] : 0, dn = nz[0] * r0 + nz[1] * r1 + nz[2] * r2;
+          ia = eqs[pa + 3]; if (ia >= 0) y[yo + ia] += mr * (r0 - nz[0] * dn);
+          ia = eqs[pa + 4]; if (ia >= 0) y[yo + ia] += mr * (r1 - nz[1] * dn);
+          ia = eqs[pa + 5]; if (ia >= 0) y[yo + ia] += mr * (r2 - nz[2] * dn);
+        }
+      }
+    }
+  }
+  /* One round. Returns true when the wanted modes have settled (or the rounds are used up), 'illcond' if the numbers broke down. */
+  function modesRound(st) {
+    var n = st.n, q = st.q, X = st.X, Y = st.Y, Z = st.Z, MY = st.MY, i, j, k, s;
+    for (j = 0; j < q; j++) { mulM(st, X, j * n, Z, j * n); for (i = 0; i < n; i++) Y[j * n + i] = Z[j * n + i]; backsolve(st.val, st.num, Y, j * n); mulM(st, Y, j * n, MY, j * n); }
+    var Kr = new Float64Array(q * q), Mr = new Float64Array(q * q);
+    for (i = 0; i < q; i++) for (j = i; j < q; j++) { var s1 = 0, s2 = 0, oi = i * n, oj = j * n; for (k = 0; k < n; k++) { s1 += Y[oi + k] * Z[oj + k]; s2 += Y[oi + k] * MY[oj + k]; } Kr[i * q + j] = Kr[j * q + i] = s1; Mr[i * q + j] = Mr[j * q + i] = s2; }
+    if (!chol(Mr, q)) return 'illcond';
+    var C = new Float64Array(q * q);   // C = L^-1 Kr L^-T
+    for (j = 0; j < q; j++) for (i = 0; i < q; i++) { s = Kr[i * q + j]; for (k = 0; k < i; k++) s -= Mr[i * q + k] * C[k * q + j]; C[i * q + j] = s / Mr[i * q + i]; }
+    for (i = 0; i < q; i++) for (j = 0; j < q; j++) { s = C[i * q + j]; for (k = 0; k < j; k++) s -= Mr[j * q + k] * C[i * q + k]; C[i * q + j] = s / Mr[j * q + j]; }
+    for (i = 0; i < q; i++) for (j = i + 1; j < q; j++) C[i * q + j] = C[j * q + i] = (C[i * q + j] + C[j * q + i]) / 2;
+    var ev = jacobi(C, q), ord = ev.w.map(function (v, ix) { return ix; }).sort(function (p, r) { return ev.w[p] - ev.w[r]; });
+    var Q = new Float64Array(q * q);   // back to the big space: X = Y * L^-T * (vectors)
+    for (j = 0; j < q; j++) { var src = ord[j]; for (i = q - 1; i >= 0; i--) { s = ev.V[i * q + src]; for (k = i + 1; k < q; k++) s -= Mr[k * q + i] * Q[k * q + j]; Q[i * q + j] = s / Mr[i * q + i]; } }
+    X.fill(0);
+    for (j = 0; j < q; j++) for (k = 0; k < q; k++) { var w = Q[k * q + j]; if (w === 0) continue; var ox = j * n, oy = k * n; for (i = 0; i < n; i++) X[ox + i] += w * Y[oy + i]; }
+    st.mu = ord.map(function (o) { return ev.w[o]; }); st.it++;
+    if (st.last) { var worst = 0; for (j = 0; j < st.want; j++) worst = Math.max(worst, abs(st.mu[j] - st.last[j]) / Math.max(abs(st.mu[j]), st.sig)); if (worst < st.tol) st.conv = true; }
+    st.last = st.mu.slice();
+    return st.conv || st.it >= st.maxIt;
+  }
+  function modesEnd(st) {
+    var out = [], n = st.n, nd = st.D.nd, nt = st.D.nn * nd, i, j;
+    for (j = 0; j < st.want; j++) {
+      var lam = st.mu[j] - st.sig, sh = new Float64Array(nt), mx = 0;
+      for (i = 0; i < nt; i++) if (st.num.eq[i] >= 0) sh[i] = st.X[j * n + st.num.eq[i]];
+      for (i = 0; i < st.D.nn; i++) mx = Math.max(mx, Math.hypot(sh[nd * i], sh[nd * i + 1], sh[nd * i + 2]));
+      if (mx > 0) for (i = 0; i < nt; i++) sh[i] /= mx;
+      /* X is scaled so that the modal mass is 1: with the largest movement set to 1 the modal mass becomes 1 / mx^2 */
+      out.push({ f: sqrt(Math.max(0, lam)) / (2 * Math.PI), lam: lam, shape: sh, rigid: lam < 1e-4 * st.sig, mgen: mx > 0 ? 1 / (mx * mx) : 0, peak: mx });   // peak: the largest movement at unit modal mass, in 1/sqrt(kg)
+    }
+    return { ok: true, modes: out, mass: st.total, iterations: st.it, converged: st.conv, n: n, work: st.num.work, shift: st.sig };
+  }
+  function modes(model, fix, want, opt) {
+    var st = modesBegin(model, fix, want, opt), r;
+    if (!st.ok) return st;
+    do { r = modesRound(st); if (r === 'illcond') return fail('illcond'); } while (!r);
+    return modesEnd(st);
+  }
+
+  return { KD: KD, CAP: CAP, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
+    dims: dims, elemX: elemX, elemK: elemK, neighbours: neighbours, rcm: rcm, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
+    centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = FEMS;
+
+/* FEM Sketch shells and solids: the example structures. Each builder returns a mesh in structured blocks, named places to tap
+   (edges and faces), the supports and loads it starts with, and the textbook answers to compare with. No DOM. Units inside: m, N, Pa, kg. */
+var FEMSX = (function (F) {
+  'use strict';
+  var PI = Math.PI, sqrt = Math.sqrt, abs = Math.abs;
+  var UX = 1, UY = 2, UZ = 4, RX = 8, RY = 16, RZ = 32, ALL = 63, PIN = 7;
+  var STEEL = { E: 210e9, nu: 0.3, rho: 7850 };
+  var QUAD = typeof process === 'undefined' || !process.env || process.env.FEMS_LINEAR !== '1';
+
+  /* ---------- mesh building ---------- */
+  function Mesh(kind) { this.kind = kind; this.P = []; this.conn = []; this.emat = []; this.blocks = []; this.key = new Map(); }
+  Mesh.prototype.node = function (p) {
+    var k = Math.round(p[0] * 1e6) + ',' + Math.round(p[1] * 1e6) + ',' + Math.round(p[2] * 1e6), i = this.key.get(k);
+    if (i === undefined) { i = this.P.length / 3; this.P.push(p[0], p[1], p[2]); this.key.set(k, i); }
+    return i;
+  };
+  function lin(n) { var a = []; for (var i = 0; i <= n; i++) a.push(i / n); return a; }
+  /* n steps from 0 to 1 whose sizes grow by `ratio` from the first to the last */
+  function graded(n, ratio) {
+    if (n < 2 || abs(ratio - 1) < 1e-9) return lin(n);
+    var q = Math.pow(ratio, 1 / (n - 1)), a = [0], h = 1, s = 0, i;
+    for (i = 0; i < n; i++) { s += h; a.push(s); h *= q; }
+    for (i = 0; i <= n; i++) a[i] /= s;
+    return a;
+  }
+  /* A sheet of ni x nj shell elements. fn(s, r) gives a point for s, r in 0..1. The normal is (d/ds) x (d/dr). */
+  Mesh.prototype.sheet = function (name, S, R, fn, mat, opt) {
+    var ni = S.length - 1, nj = R.length - 1, nodes = new Int32Array((ni + 1) * (nj + 1)), i, j, e0 = this.conn.length / 4;
+    for (j = 0; j <= nj; j++) for (i = 0; i <= ni; i++) nodes[j * (ni + 1) + i] = this.node(fn(S[i], R[j]));
+    for (j = 0; j < nj; j++) for (i = 0; i < ni; i++) { var a = j * (ni + 1) + i; this.conn.push(nodes[a], nodes[a + 1], nodes[a + ni + 2], nodes[a + ni + 1]); this.emat.push(mat); }
+    var b = { name: name, dim: [ni, nj], e0: e0, ne: ni * nj, nodes: nodes, mat: mat, wrap: !!(opt && opt.wrap), index: this.blocks.length };
+    this.blocks.push(b); return b;
+  };
+  /* A block of ni x nj x nk bricks. fn(s, r, t) must be right-handed. */
+  Mesh.prototype.brick = function (name, S, R, T, fn, mat) {
+    var ni = S.length - 1, nj = R.length - 1, nk = T.length - 1, w = ni + 1, sl = w * (nj + 1), nodes = new Int32Array(sl * (nk + 1)), i, j, k, e0 = this.conn.length / 8;
+    for (k = 0; k <= nk; k++) for (j = 0; j <= nj; j++) for (i = 0; i <= ni; i++) nodes[k * sl + j * w + i] = this.node(fn(S[i], R[j], T[k]));
+    for (k = 0; k < nk; k++) for (j = 0; j < nj; j++) for (i = 0; i < ni; i++) {
+      var a = k * sl + j * w + i;
+      this.conn.push(nodes[a], nodes[a + 1], nodes[a + w + 1], nodes[a + w], nodes[a + sl], nodes[a + sl + 1], nodes[a + sl + w + 1], nodes[a + sl + w]); this.emat.push(mat);
+    }
+    var b = { name: name, dim: [ni, nj, nk], e0: e0, ne: ni * nj * nk, nodes: nodes, mat: mat, wrap: false, index: this.blocks.length };
+    this.blocks.push(b); return b;
+  };
+  Mesh.prototype.done = function (mats) {
+    return { kind: this.kind, X: Float64Array.from(this.P), conn: Int32Array.from(this.conn), emat: Uint8Array.from(this.emat), mat: mats };
+  };
+
+  /* ---------- places to tap ---------- */
+  function nodesWhere(model, test) { var out = [], X = model.X; for (var i = 0; i < X.length / 3; i++) if (test(X[3 * i], X[3 * i + 1], X[3 * i + 2])) out.push(i); return out; }
+  function nearest(model, x, y, z) { var X = model.X, best = -1, bd = Infinity; for (var i = 0; i < X.length / 3; i++) { var d = (X[3 * i] - x) * (X[3 * i] - x) + (X[3 * i + 1] - y) * (X[3 * i + 1] - y) + (X[3 * i + 2] - z) * (X[3 * i + 2] - z); if (d < bd) { bd = d; best = i; } } return best; }
+  /* An edge of a shell model: every element side whose two nodes pass the test. */
+  function edge(model, name, test, extra) {
+    var X = model.X, c = model.conn, ne = c.length / 4, seen = new Set(), segs = [], set = new Set(), e, k, len = 0;
+    function ok(n) { return test(X[3 * n], X[3 * n + 1], X[3 * n + 2]); }
+    for (e = 0; e < ne; e++) for (k = 0; k < 4; k++) {
+      var a = c[4 * e + k], b = c[4 * e + (k + 1) % 4];
+      if (!ok(a) || !ok(b)) continue;
+      var key = a < b ? a + '_' + b : b + '_' + a; if (seen.has(key)) continue; seen.add(key);
+      segs.push(a, b); set.add(a); set.add(b); len += Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]);
+    }
+    var r = { name: name, type: 'edge', nodes: Array.from(set), segs: segs, size: len, sup: [], loads: [] };
+    if (extra) for (var q in extra) r[q] = extra[q];
+    return r;
+  }
+  /* A surface of a shell model: whole sheets. up: +1 if a positive pressure should push along the elements' normal, -1 against it. */
+  function surface(model, name, blocks, up, extra) {
+    var elems = [], set = new Set(), area = 0, i, k;
+    blocks.forEach(function (b) { for (i = 0; i < b.ne; i++) { var e = b.e0 + i; elems.push(e); for (k = 0; k < 4; k++) set.add(model.conn[4 * e + k]); area += F.shellK(F.elemX(model, e, 4), 1, 0, 1, 0).area; } });
+    var r = { name: name, type: 'face', nodes: Array.from(set), elems: elems, size: area, up: up, sup: [], loads: [] };
+    if (extra) for (var q in extra) r[q] = extra[q];
+    return r;
+  }
+  /* The outside faces of a solid model: [element, face] pairs that no other element shares. */
+  function outside(model) {
+    var c = model.conn, ne = c.length / 8, map = new Map(), e, f, k;
+    for (e = 0; e < ne; e++) for (f = 0; f < 6; f++) {
+      var n = []; for (k = 0; k < 4; k++) n.push(c[8 * e + F.FACE[f][k]]);
+      var key = n.slice().sort(function (a, b) { return a - b; }).join('_');
+      if (map.has(key)) map.set(key, null); else map.set(key, [e, f]);
+    }
+    var out = []; map.forEach(function (v) { if (v) out.push(v); });
+    return out;
+  }
+  /* A face of a solid model: the outside faces whose four nodes pass the test. */
+  function sface(model, skin, name, test, extra) {
+    var X = model.X, c = model.conn, faces = [], set = new Set(), i, k;
+    for (i = 0; i < skin.length; i++) {
+      var e = skin[i][0], fc = F.FACE[skin[i][1]], all = true;
+      for (k = 0; k < 4 && all; k++) { var n = c[8 * e + fc[k]]; all = test(X[3 * n], X[3 * n + 1], X[3 * n + 2]); }
+      if (all) { faces.push(skin[i]); for (k = 0; k < 4; k++) set.add(c[8 * e + fc[k]]); }
+    }
+    var area = F.solidFace(model, faces, 't', [0, 0, 0], new Float64Array(X.length));
+    var r = { name: name, type: 'face', nodes: Array.from(set), faces: faces, size: area, sup: [], loads: [] };
+    if (extra) for (var q in extra) r[q] = extra[q];
+    return r;
+  }
+  function near(a, b) { return abs(a - b) < 1e-6; }
+  var S_FIX = { k: 'fix', label: 'Fixed', m: ALL }, S_PIN = { k: 'pin', label: 'Pinned', m: PIN };
+  function sup(label, m, k) { return { k: k || 'ss', label: label, m: m }; }
+
+  /* ---------- the examples ----------
+     Every builder takes (level) with 0 = coarse, 1 = normal, 2 = fine, and returns
+     { model, blocks, regions, hold, def: { sup: {region name: key}, loads: [{r, k, v, d}], g }, mats: [{name, E, nu, rho, t}], checks(cfg, res, pick), text } */
+  var LIST = [];
+  function add(id, title, kind, sub, build) { LIST.push({ id: id, title: title, kind: kind, sub: sub, build: build }); }
+  function flexD(m) { return m.E * m.t * m.t * m.t / (12 * (1 - m.nu * m.nu)); }
+  function sameSup(cfg, names, key) { for (var i = 0; i < names.length; i++) if ((cfg.sup[names[i]] || 'free') !== key) return false; return true; }
+  /* true when the only loads are the ones listed, as region:kind pairs, and the weight is off (or on, when g is true) */
+  function onlyLoads(cfg, list, g) {
+    if (!!cfg.g !== !!g) return false;
+    var live = cfg.loads.filter(function (l) { return l.v !== 0; });
+    if (live.length !== list.length) return false;
+    return list.every(function (s) { return live.some(function (l) { return l.r + ':' + l.k === s; }); });
+  }
+  function load(cfg, r, k) { for (var i = 0; i < cfg.loads.length; i++) if (cfg.loads[i].r === r && cfg.loads[i].k === k) return cfg.loads[i]; return null; }
+
+  /* 1. Square plate under pressure */
+  add('plate', 'Square plate', 'shell', 'Pressure on a 2 m steel plate, 20 mm thick', function (level) {
+    var a = 2, n = [8, 16, 24][level], mats = [Object.assign({ name: 'Plate', t: 0.02 }, STEEL)], M = new Mesh('shell');
+    var b = M.sheet('Plate', lin(n), lin(n), function (s, r) { return [a * (s - 0.5), a * (r - 0.5), 0]; }, 0), model = M.done(mats), h = a / 2;
+    var ssx = sup('Simply supported', PIN | RX), ssy = sup('Simply supported', PIN | RY);   // an edge along y holds the turn about x, and the other way round
+    var regions = [
+      edge(model, 'Left edge', function (x) { return near(x, -h); }, { sup: [ssx, S_FIX] }),
+      edge(model, 'Right edge', function (x) { return near(x, h); }, { sup: [ssx, S_FIX] }),
+      edge(model, 'Front edge', function (x, y) { return near(y, -h); }, { sup: [ssy, S_FIX] }),
+      edge(model, 'Back edge', function (x, y) { return near(y, h); }, { sup: [ssy, S_FIX] }),
+      surface(model, 'Plate', [b], -1, { loads: ['p', 'f'] })];
+    var edges = ['Left edge', 'Right edge', 'Front edge', 'Back edge'], centre = nearest(model, 0, 0, 0), mid = nearest(model, -h, 0, 0);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, flat: true,
+      def: { sup: { 'Left edge': 'ss', 'Right edge': 'ss', 'Front edge': 'ss', 'Back edge': 'ss' }, loads: [{ r: 'Plate', k: 'p', v: 10e3 }], g: 0 },
+      text: 'Thin-plate theory (Timoshenko and Woinowsky-Krieger). The element also bends in shear, so it moves slightly more than the theory.',
+      checks: function (cfg, res, pick) {
+        var m = cfg.mats[0], D = flexD(m), p = load(cfg, 'Plate', 'p'), out = [];
+        if (!p || !onlyLoads(cfg, ['Plate:p'])) return out;
+        var ss = sameSup(cfg, edges, 'ss'), cl = sameSup(cfg, edges, 'fix'), q = p.v;
+        if (ss || cl) out.push({ label: 'Sag at the centre', fe: -res.U[centre * 6 + 2], ref: (ss ? 0.0040624 : 0.0012653) * q * a * a * a * a / D, unit: 'mm' });
+        if (ss) out.push({ label: 'Bending stress at the centre', fe: abs(pick.shell(0, centre, 'sx', -1)), ref: 6 * 0.047886 * q * a * a / (m.t * m.t), unit: 'MPa' });
+        if (cl) out.push({ label: 'Bending stress at the middle of an edge', fe: abs(pick.shell(0, mid, 'sx', 1)), ref: 6 * 0.05133 * q * a * a / (m.t * m.t), unit: 'MPa' });
+        return out;
+      },
+      modeChecks: function (cfg) {
+        if (!sameSup(cfg, edges, 'ss')) return null;
+        var m = cfg.mats[0], D = flexD(m), f = [], i, j;
+        for (i = 1; i < 8; i++) for (j = 1; j < 8; j++) f.push(PI / 2 * (i * i + j * j) / (a * a) * sqrt(D / (m.rho * m.t)));
+        return f.sort(function (x, y) { return x - y; });
+      } };
+  });
+
+  /* 2. Stiffened panel, plate and stiffeners all in shell elements */
+  add('panel', 'Stiffened panel', 'shell', 'Deck plate with four flat-bar stiffeners under pressure', function (level) {
+    var L = 4, s = 0.8, nb = 4, hw = 0.3, W = nb * s, nL = [8, 16, 24][level], np = [4, 6, 8][level], nw = [1, 2, 3][level];
+    var mats = [Object.assign({ name: 'Plate', t: 0.012 }, STEEL), Object.assign({ name: 'Stiffeners', t: 0.012 }, STEEL)], M = new Mesh('shell');
+    var plate = M.sheet('Plate', lin(nL), lin(np * nb), function (a, r) { return [L * (a - 0.5), W * (r - 0.5), 0]; }, 0), webs = [], k;
+    for (k = 0; k < nb; k++) (function (y0) { webs.push(M.sheet('Stiffener ' + (k + 1), lin(nL), lin(nw), function (a, r) { return [L * (a - 0.5), y0, -hw * r]; }, 1)); })(-W / 2 + s * (k + 0.5));
+    var model = M.done(mats), ss = sup('Simply supported', UY | UZ), sym = sup('Symmetry (panel repeats)', UY | RX | RZ, 'sym');
+    var regions = [
+      edge(model, 'Left end', function (x) { return near(x, -L / 2); }, { sup: [ss, S_FIX] }),
+      edge(model, 'Right end', function (x) { return near(x, L / 2); }, { sup: [ss, S_FIX] }),
+      edge(model, 'Front side', function (x, y) { return near(y, -W / 2); }, { sup: [sym, ss, S_FIX] }),
+      edge(model, 'Back side', function (x, y) { return near(y, W / 2); }, { sup: [sym, ss, S_FIX] }),
+      surface(model, 'Plate', [plate], -1, { loads: ['p', 'f'] })];
+    var atStiff = nearest(model, 0, -s / 2, 0), atBay = nearest(model, 0, 0, 0);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [[atBay, UX]], mats: mats,
+      def: { sup: { 'Left end': 'ss', 'Right end': 'ss', 'Front side': 'sym', 'Back side': 'sym' }, loads: [{ r: 'Plate', k: 'p', v: 10e3 }], g: 0 },
+      text: 'Beam theory for one stiffener with its strip of plate, with shear in the web. The plate between stiffeners dishes a little more, by about q s^4 / (384 D).',
+      checks: function (cfg, res) {
+        var p = load(cfg, 'Plate', 'p'), out = [], mp = cfg.mats[0], mw = cfg.mats[1];
+        if (!p || !onlyLoads(cfg, ['Plate:p']) || !sameSup(cfg, ['Left end', 'Right end'], 'ss') || !sameSup(cfg, ['Front side', 'Back side'], 'sym') || mp.E !== mw.E) return out;
+        var E = mp.E, G = E / (2 * (1 + mw.nu)), Af = s * mp.t, Aw = hw * mw.t, zw = -hw / 2, zc = Aw * zw / (Af + Aw);
+        var I = s * mp.t * mp.t * mp.t / 12 + Af * zc * zc + mw.t * hw * hw * hw / 12 + Aw * (zw - zc) * (zw - zc), q = p.v;
+        var beam = 5 * q * s * L * L * L * L / (384 * E * I) + q * s * L * L / (8 * G * Aw);
+        out.push({ label: 'Sag at a stiffener, mid-span', fe: -res.U[atStiff * 6 + 2], ref: beam, unit: 'mm' });
+        out.push({ label: 'Sag between stiffeners, mid-span', fe: -res.U[atBay * 6 + 2], ref: beam + q * s * s * s * s / (384 * flexD(mp)), unit: 'mm', loose: true });
+        return out;
+      } };
+  });
+
+  /* 3. Scordelis-Lo roof */
+  add('roof', 'Barrel roof', 'shell', 'The Scordelis-Lo roof under its own weight', function (level) {
+    var R = 7.62, L = 15.24, phi = 40 * PI / 180, n = [8, 16, 24][level], RHO = 4309 / (9.81 * 0.0762), mats = [{ name: 'Roof', E: 20.68e9, nu: 0, rho: +RHO.toFixed(1), t: 0.0762 }], M = new Mesh('shell'), z0 = R * Math.cos(phi);
+    var b = M.sheet('Roof', lin(n), lin(n), function (s, r) { var p = phi * (2 * r - 1); return [L * (s - 0.5), R * Math.sin(p), R * Math.cos(p) - z0]; }, 0), model = M.done(mats);
+    var dia = sup('Rigid end wall', UY | UZ), y1 = R * Math.sin(phi);
+    var regions = [
+      edge(model, 'Left end', function (x) { return near(x, -L / 2); }, { sup: [dia, S_PIN, S_FIX] }),
+      edge(model, 'Right end', function (x) { return near(x, L / 2); }, { sup: [dia, S_PIN, S_FIX] }),
+      edge(model, 'Front side', function (x, y) { return near(y, -y1); }, { sup: [S_PIN, S_FIX], loads: ['f'] }),
+      edge(model, 'Back side', function (x, y) { return near(y, y1); }, { sup: [S_PIN, S_FIX], loads: ['f'] }),
+      surface(model, 'Roof', [b], -1, { loads: ['p'] })];
+    var crown = nearest(model, 0, 0, R - z0), free = nearest(model, 0, y1, 0);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [[crown, UX]], mats: mats,
+      def: { sup: { 'Left end': 'ss', 'Right end': 'ss' }, loads: [], g: 1 },
+      text: 'A standard test for shell elements (Scordelis and Lo 1964; MacNeal and Harder 1985): radius 7.62 m, length 15.24 m, 76.2 mm thick. The density is set so that the roof weighs the 4309 Pa per square metre of that test.',
+      checks: function (cfg, res) {
+        var m = cfg.mats[0], out = [];
+        if (!onlyLoads(cfg, [], true) || !sameSup(cfg, ['Left end', 'Right end'], 'ss') || !sameSup(cfg, ['Front side', 'Back side'], 'free') || m.nu !== 0 || abs(m.t - 0.0762) > 1e-9) return out;
+        out.push({ label: 'Drop at the middle of a free side', fe: -res.U[free * 6 + 2], ref: 0.3024 * 0.3048 * (m.rho * 9.81 * m.t / 4309) * (20.68e9 / m.E), unit: 'mm' });
+        return out;
+      } };
+  });
+
+  /* 4. Cylindrical tank full of sea water */
+  add('tank', 'Water tank', 'shell', 'Steel cylinder, 10 m across, full of sea water', function (level) {
+    var a = 5, d = 20, gam = 1025 * 9.81, nc = [24, 40, 48][level], nz = [18, 28, 36][level], h1 = [0.2, 0.1, 0.08][level];
+    var mats = [Object.assign({ name: 'Wall', t: 0.04 }, STEEL)], M = new Mesh('shell'), lo = 1.0000001, hi = 3, i, r, zs;
+    for (i = 0; i < 100; i++) { r = (lo + hi) / 2; if (h1 * (Math.pow(r, nz) - 1) / (r - 1) > d) hi = r; else lo = r; }
+    zs = graded(nz, Math.pow(r, nz - 1));
+    var b = M.sheet('Wall', lin(nc), zs, function (s, t) { return [a * Math.cos(2 * PI * s), a * Math.sin(2 * PI * s), d * t]; }, 0, { wrap: true }), model = M.done(mats);
+    var regions = [
+      edge(model, 'Base', function (x, y, z) { return near(z, 0); }, { sup: [S_FIX, S_PIN] }),
+      edge(model, 'Top rim', function (x, y, z) { return near(z, d); }, { sup: [S_PIN, S_FIX] }),
+      surface(model, 'Wall', [b], 1, { loads: ['h', 'p'], axis: 2 })];
+    var arc = 2 * a * Math.sin(PI / nc), base = nearest(model, a, 0, 0), col = [];
+    for (i = 0; i <= nz; i++) col.push(nearest(model, a, 0, d * zs[i]));
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, facets: nc,
+      def: { sup: { Base: 'fix' }, loads: [{ r: 'Wall', k: 'h', v: gam, top: d }], g: 0 },
+      text: 'Thin-shell theory for a tank wall built in at the base (Timoshenko and Woinowsky-Krieger). The wall bulges just above the base, where it also bends hardest.',
+      checks: function (cfg, res, pick) {
+        var hl = load(cfg, 'Wall', 'h'), m = cfg.mats[0], out = [];
+        if (!hl || !onlyLoads(cfg, ['Wall:h']) || (cfg.sup.Base || 'free') !== 'fix' || (cfg.sup['Top rim'] || 'free') !== 'free' || abs((hl.top === undefined ? d : hl.top) - d) > 1e-9) return out;
+        var g = hl.v, h = m.t, beta = Math.pow(3 * (1 - m.nu * m.nu) / (a * a * h * h), 0.25), delta = g * d * a * a / (m.E * h), best = 0, x, k;
+        for (k = 0; k <= 4000; k++) { x = d * k / 4000; best = Math.max(best, delta * (1 - x / d - Math.exp(-beta * x) * (Math.cos(beta * x) + (1 - 1 / (beta * d)) * Math.sin(beta * x)))); }
+        var fe = 0; for (k = 0; k < col.length; k++) fe = Math.max(fe, res.U[col[k] * 6]);
+        out.push({ label: 'Largest bulge of the wall', fe: fe, ref: best, unit: 'mm' });
+        out.push({ label: 'Bending moment at the base', fe: abs(res.R[base * 6 + 4]) / arc, ref: g * a * d * h * (1 - 1 / (beta * d)) / sqrt(12 * (1 - m.nu * m.nu)), unit: 'kNm/m' });
+        out.push({ label: 'Hoop stress at mid-height', fe: abs(pick.shell(0, col[pick.nearIndex(col, 2, d / 2)], 'sx', 0)), ref: g * (d - model.X[3 * col[pick.nearIndex(col, 2, d / 2)] + 2]) * a / h, unit: 'MPa' });
+        return out;
+      } };
+  });
+
+  /* 5. Box girder, sized like a floater's pontoon */
+  add('box', 'Box girder', 'shell', 'Hollow steel box, 12.5 x 7 m, built in at one end', function (level) {
+    var L = 40, B = 12.5, H = 7, nL = [8, 16, 24][level], nB = [4, 6, 10][level], nH = [2, 4, 6][level];
+    var mats = [Object.assign({ name: 'Walls', t: 0.04 }, STEEL), Object.assign({ name: 'End plate', t: 0.04 }, STEEL)], M = new Mesh('shell');
+    var top = M.sheet('Top', lin(nL), lin(nB), function (s, r) { return [L * s, B * (r - 0.5), H / 2]; }, 0);
+    var bot = M.sheet('Bottom', lin(nL), lin(nB), function (s, r) { return [L * s, B * (r - 0.5), -H / 2]; }, 0);
+    var w1 = M.sheet('Back wall', lin(nL), lin(nH), function (s, r) { return [L * s, B / 2, H * (r - 0.5)]; }, 0);
+    var w2 = M.sheet('Front wall', lin(nL), lin(nH), function (s, r) { return [L * s, -B / 2, H * (r - 0.5)]; }, 0);
+    var end = M.sheet('End plate', lin(nB), lin(nH), function (s, r) { return [L, B * (s - 0.5), H * (r - 0.5)]; }, 1), model = M.done(mats);
+    var ring = edge(model, 'Free end', function (x, y, z) { return near(x, L) && (near(abs(y), B / 2) || near(abs(z), H / 2)); }, { loads: ['q'], axis: 0 });
+    /* a twisting moment goes in as a steady shear flow round the end, T / (2 x enclosed area) per metre */
+    ring.torque = function (Fv, T) {
+      var q = T / (2 * B * H), X = model.X, sg = ring.segs, i;
+      for (i = 0; i < sg.length; i += 2) {
+        var p = sg[i], r = sg[i + 1], my = (X[3 * p + 1] + X[3 * r + 1]) / 2, mz = (X[3 * p + 2] + X[3 * r + 2]) / 2, len = Math.hypot(X[3 * p + 1] - X[3 * r + 1], X[3 * p + 2] - X[3 * r + 2]), ty, tz;
+        if (near(abs(my), B / 2)) { ty = 0; tz = my > 0 ? 1 : -1; } else { ty = mz > 0 ? -1 : 1; tz = 0; }   // anticlockwise seen from +x
+        var f = q * len / 2; Fv[p * 6 + 1] += ty * f; Fv[p * 6 + 2] += tz * f; Fv[r * 6 + 1] += ty * f; Fv[r * 6 + 2] += tz * f;
+      }
+    };
+    var regions = [
+      edge(model, 'Built-in end', function (x) { return near(x, 0); }, { sup: [S_FIX, S_PIN] }),
+      ring,
+      surface(model, 'End plate', [end], 1, { loads: ['f'] }),
+      surface(model, 'Top', [top], -1, { loads: ['p'] }),
+      surface(model, 'Bottom', [bot], 1, { loads: ['p'] })];
+    var cs = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(function (c) { return nearest(model, L, c[0] * B / 2, c[1] * H / 2); });
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats,
+      def: { sup: { 'Built-in end': 'fix' }, loads: [{ r: 'End plate', k: 'f', v: 1e6, d: [0, 0, -1] }, { r: 'Free end', k: 'q', v: 0 }], g: 0 },
+      text: 'Beam theory with shear in the two side walls, and thin-wall (Bredt) theory for twist. The shell model moves about 3 % more in bending because the wide plates do not carry stress evenly.',
+      checks: function (cfg, res) {
+        var out = [], m = cfg.mats[0], t = m.t, G = m.E / (2 * (1 + m.nu)), f = load(cfg, 'End plate', 'f'), q = load(cfg, 'Free end', 'q');
+        if ((cfg.sup['Built-in end'] || 'free') !== 'fix' || cfg.g) return out;
+        var live = cfg.loads.filter(function (l) { return l.v !== 0; });
+        if (live.length === 1 && live[0] === f && f.d[2] === -1) {
+          var I = 2 * B * t * H * H / 4 + 2 * t * H * H * H / 12 + 2 * B * t * t * t / 12, P = f.v;
+          out.push({ label: 'Drop of the free end', fe: -(res.U[cs[0] * 6 + 2] + res.U[cs[1] * 6 + 2] + res.U[cs[2] * 6 + 2] + res.U[cs[3] * 6 + 2]) / 4, ref: P * L * L * L / (3 * m.E * I) + P * L / (G * 2 * H * t), unit: 'mm' });
+        }
+        if (live.length === 1 && live[0] === q) {
+          var J = 4 * B * B * H * H * t / (2 * (B + H));
+          out.push({ label: 'Twist of the free end', fe: ((res.U[cs[0] * 6 + 2] + res.U[cs[1] * 6 + 2]) / 2 - (res.U[cs[2] * 6 + 2] + res.U[cs[3] * 6 + 2]) / 2) / B * 1000, ref: q.v * L / (G * J) * 1000, unit: 'mrad' });
+        }
+        return out;
+      } };
+  });
+
+  /* 6. Solid cantilever */
+  add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
+    var L = 2, b = 0.2, h = 0.4, n = [[10, 1, 2], [20, 2, 4], [30, 3, 6]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');
+    M.brick('Bar', lin(n[0]), lin(n[1]), lin(n[2]), function (s, r, t) { return [L * s, b * (r - 0.5), h * (t - 0.5)]; }, 0);
+    var model = M.done(mats), skin = outside(model);
+    var regions = [
+      sface(model, skin, 'Built-in end', function (x) { return near(x, 0); }, { sup: [S_FIX], n: [-1, 0, 0] }),
+      sface(model, skin, 'Free end', function (x) { return near(x, L); }, { loads: ['f', 'p'], n: [1, 0, 0] }),
+      sface(model, skin, 'Top', function (x, y, z) { return near(z, h / 2); }, { loads: ['p', 'f'], n: [0, 0, 1] }),
+      sface(model, skin, 'Bottom', function (x, y, z) { return near(z, -h / 2); }, { loads: ['p'], n: [0, 0, -1] }),
+      sface(model, skin, 'Front', function (x, y) { return near(y, -b / 2); }, { loads: ['p'], n: [0, -1, 0] }),
+      sface(model, skin, 'Back', function (x, y) { return near(y, b / 2); }, { loads: ['p'], n: [0, 1, 0] })];
+    var tip = nearest(model, L, 0, 0), midTop = nearest(model, L / 2, 0, h / 2);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
+      def: { sup: { 'Built-in end': 'fix' }, loads: [{ r: 'Free end', k: 'f', v: 100e3, d: [0, 0, -1] }], g: 0 },
+      text: 'Beam theory with shear. The stress is compared at mid-length, because the sharp corner at the built-in end has no finite answer.',
+      checks: function (cfg, res, pick) {
+        var out = [], m = cfg.mats[0], f = load(cfg, 'Free end', 'f');
+        if (!f || !onlyLoads(cfg, ['Free end:f']) || (cfg.sup['Built-in end'] || 'free') !== 'fix' || f.d[2] !== -1) return out;
+        var I = b * h * h * h / 12, G = m.E / (2 * (1 + m.nu)), kap = 10 * (1 + m.nu) / (12 + 11 * m.nu), P = f.v;
+        out.push({ label: 'Drop of the free end', fe: -res.U[tip * 3 + 2], ref: P * L * L * L / (3 * m.E * I) + P * L / (kap * G * b * h), unit: 'mm' });
+        out.push({ label: 'Bending stress on top, mid-length', fe: abs(pick.solid(midTop, 0)), ref: P * (L / 2) * (h / 2) / I, unit: 'MPa' });
+        return out;
+      } };
+  });
+
+  /* 7. Plate with a hole, pulled */
+  add('hole', 'Plate with a hole', 'solid', 'Steel strip 500 mm wide with a 100 mm hole, pulled', function (level) {
+    var Lh = 0.75, c = 0.25, a = 0.05, th = 0.02, ns = [4, 6, 8][level], nr = [8, 10, 12][level], nx = [4, 6, 8][level], nt = [1, 2, 2][level];
+    var mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid'), Rg = graded(nr, [10, 12, 20][level]), Xg = graded(nx, 2.5), Sg = lin(ns), Tg = lin(nt), sx, sy;
+    function z(t) { return th * (t - 0.5); }
+    /* a quarter of the middle square in two fans, and the plain strip beyond it; mirrored into the other three quarters */
+    for (sx = 1; sx >= -1; sx -= 2) for (sy = 1; sy >= -1; sy -= 2) (function (sx, sy) {
+      var flip = sx * sy < 0;
+      function fan1(r, s, t) { if (flip) s = 1 - s; var an = s * PI / 4, p = [a * Math.cos(an), a * Math.sin(an)], o = [c, c * s]; return [sx * (p[0] + r * (o[0] - p[0])), sy * (p[1] + r * (o[1] - p[1])), z(t)]; }
+      function fan2(r, s, t) { if (flip) s = 1 - s; var an = PI / 4 + s * PI / 4, p = [a * Math.cos(an), a * Math.sin(an)], o = [c * (1 - s), c]; return [sx * (p[0] + r * (o[0] - p[0])), sy * (p[1] + r * (o[1] - p[1])), z(t)]; }
+      function strip(u, s, t) { if (flip) s = 1 - s; return [sx * (c + u * (Lh - c)), sy * c * s, z(t)]; }
+      M.brick('Middle', Rg, Sg, Tg, fan1, 0); M.brick('Middle', Rg, Sg, Tg, fan2, 0); M.brick('Strip', Xg, Sg, Tg, strip, 0);
+    })(sx, sy);
+    var model = M.done(mats), skin = outside(model);
+    var regions = [
+      sface(model, skin, 'Left end', function (x) { return near(x, -Lh); }, { sup: [S_FIX], loads: ['f'], n: [-1, 0, 0] }),
+      sface(model, skin, 'Right end', function (x) { return near(x, Lh); }, { sup: [S_FIX], loads: ['f'], n: [1, 0, 0] }),
+      sface(model, skin, 'Hole', function (x, y) { return abs(Math.hypot(x, y) - a) < 1e-5; }, { loads: ['p'] })];
+    var topOfHole = nearest(model, 0, a, 0), area = 2 * c * th;
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
+      def: { sup: { 'Left end': 'fix' }, loads: [{ r: 'Right end', k: 'f', v: 1e6, d: [1, 0, 0] }], g: 0 },
+      text: 'Stress concentration at a round hole in a strip of finite width (Peterson; fit by Heywood). The pull of 1000 kN is 100 MPa on the full section.',
+      checks: function (cfg, res, pick) {
+        var out = [], f = load(cfg, 'Right end', 'f');
+        if (!f || !onlyLoads(cfg, ['Right end:f']) || (cfg.sup['Left end'] || 'free') !== 'fix' || cfg.sup['Right end'] || abs(f.d[0]) !== 1) return out;
+        var dw = a / c, s1 = 1 - dw, ktn = 2 + 0.284 * s1 - 0.6 * s1 * s1 + 1.32 * s1 * s1 * s1;
+        out.push({ label: 'Largest stress at the hole', fe: abs(pick.solid(topOfHole, 0)), ref: ktn / (1 - dw) * f.v / area, unit: 'MPa' });
+        return out;
+      } };
+  });
+
+  /* 8. Thick cylinder under internal pressure (a quarter of it) */
+  add('pipe', 'Thick pipe', 'solid', 'Quarter of a thick steel pipe with pressure inside', function (level) {
+    var a = 0.5, b = 1, H = 0.5, n = [[4, 8, 2], [8, 16, 3], [12, 24, 4]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');
+    M.brick('Pipe', lin(n[0]), lin(n[1]), lin(n[2]), function (r, s, t) { var R = a + (b - a) * r, an = s * PI / 2; return [R * Math.cos(an), R * Math.sin(an), H * t]; }, 0);
+    var model = M.done(mats), skin = outside(model), slide = function (m) { return { k: 'sym', label: 'Symmetry (sliding)', m: m }; };
+    var regions = [
+      sface(model, skin, 'Cut face X', function (x) { return near(x, 0); }, { sup: [slide(UX), S_FIX], n: [-1, 0, 0] }),
+      sface(model, skin, 'Cut face Y', function (x, y) { return near(y, 0); }, { sup: [slide(UY), S_FIX], n: [0, -1, 0] }),
+      sface(model, skin, 'Bottom', function (x, y, z) { return near(z, 0); }, { sup: [slide(UZ), S_FIX], n: [0, 0, -1] }),
+      sface(model, skin, 'Top', function (x, y, z) { return near(z, H); }, { sup: [slide(UZ)], loads: ['p'], n: [0, 0, 1] }),
+      sface(model, skin, 'Bore', function (x, y) { return abs(Math.hypot(x, y) - a) < 1e-5; }, { loads: ['p'] }),
+      sface(model, skin, 'Outside', function (x, y) { return abs(Math.hypot(x, y) - b) < 1e-5; }, { loads: ['p'] })];
+    var bore = nearest(model, a, 0, H / 2);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
+      def: { sup: { 'Cut face X': 'sym', 'Cut face Y': 'sym', Bottom: 'sym' }, loads: [{ r: 'Bore', k: 'p', v: 10e6 }], g: 0 },
+      text: 'The Lame solution for a thick cylinder with open ends. The three cut faces slide in their own planes, which stands for the rest of the pipe.',
+      checks: function (cfg, res, pick) {
+        var out = [], p = load(cfg, 'Bore', 'p'), m = cfg.mats[0];
+        if (!p || !onlyLoads(cfg, ['Bore:p']) || !sameSup(cfg, ['Cut face X', 'Cut face Y', 'Bottom'], 'sym') || cfg.sup.Top) return out;
+        var k = (b * b + a * a) / (b * b - a * a);
+        out.push({ label: 'Hoop stress at the bore', fe: abs(pick.solid(bore, 1)), ref: p.v * k, unit: 'MPa' });
+        out.push({ label: 'Growth of the bore radius', fe: res.U[bore * 3], ref: p.v * a / m.E * (k + m.nu), unit: 'mm' });
+        return out;
+      } };
+  });
+
+  /* ---------- running an example ---------- */
+  function build(id, level) {
+    var it = LIST.filter(function (x) { return x.id === id; })[0]; if (!it) return null;
+    var ex = it.build(level === undefined ? 1 : level); ex.id = id; ex.title = it.title; ex.kind = it.kind; ex.sub = it.sub; ex.level = level === undefined ? 1 : level;
+    ex.byName = {}; ex.regions.forEach(function (r, i) { r.index = i; ex.byName[r.name] = r; });
+    return ex;
+  }
+  /* A fresh copy of the settings an example starts with. */
+  function defaults(ex) {
+    return { sup: Object.assign({}, ex.def.sup), loads: ex.def.loads.map(function (l) { var c = Object.assign({}, l); if (l.d) c.d = l.d.slice(); return c; }), g: ex.def.g, mats: ex.mats.map(function (m) { return Object.assign({}, m); }) };
+  }
+  function supportOf(r, key) { for (var i = 0; i < r.sup.length; i++) if (r.sup[i].k === key) return r.sup[i]; return null; }
+  function conditions(ex, cfg) {
+    var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, nn = model.X.length / 3, fix = new Uint8Array(nn * nd), Fv = new Float64Array(nn * nd), d, i, total = [0, 0, 0];
+    model.mat = cfg.mats;
+    ex.hold.forEach(function (h) { for (d = 0; d < nd; d++) if (h[1] >> d & 1) fix[h[0] * nd + d] = 1; });
+    ex.regions.forEach(function (r) {
+      var s = supportOf(r, cfg.sup[r.name]); if (!s) return;
+      r.nodes.forEach(function (n) { for (d = 0; d < nd; d++) if (s.m >> d & 1) fix[n * nd + d] = 1; });
+    });
+    cfg.loads.forEach(function (l) {
+      var r = ex.byName[l.r]; if (!r || !l.v) return;
+      if (l.k === 'q') { r.torque(Fv, l.v); return; }
+      if (ex.kind === 'shell') {
+        if (l.k === 'p') F.shellPressure(model, r.elems, l.v * r.up, Fv);
+        else if (l.k === 'h') { var top = l.top === undefined ? Infinity : l.top; F.shellPressure(model, r.elems, function (x, y, z) { return r.up * l.v * Math.max(0, top - z); }, Fv); }
+        else if (l.k === 'w') F.shellArea(model, r.elems, [0, 0, -l.v], Fv);
+        else if (l.k === 'f') {
+          var v = [l.d[0] * l.v, l.d[1] * l.v, l.d[2] * l.v];
+          if (r.type === 'face') F.shellArea(model, r.elems, [v[0] / r.size, v[1] / r.size, v[2] / r.size], Fv);
+          else for (i = 0; i < r.segs.length; i += 2) { var a = r.segs[i], b = r.segs[i + 1], len = Math.hypot(model.X[3 * a] - model.X[3 * b], model.X[3 * a + 1] - model.X[3 * b + 1], model.X[3 * a + 2] - model.X[3 * b + 2]) / r.size / 2; for (d = 0; d < 3; d++) { Fv[a * 6 + d] += v[d] * len; Fv[b * 6 + d] += v[d] * len; } }
+        }
+      } else {
+        if (l.k === 'p') F.solidFace(model, r.faces, 'p', l.v, Fv);
+        else if (l.k === 'f') F.solidFace(model, r.faces, 't', [l.d[0] * l.v / r.size, l.d[1] * l.v / r.size, l.d[2] * l.v / r.size], Fv);
+      }
+    });
+    if (cfg.g) F.weight(model, [0, 0, -9.81], Fv);
+    var gross = 0;
+    for (i = 0; i < nn; i++) for (d = 0; d < 3; d++) { total[d] += Fv[i * nd + d]; gross += abs(Fv[i * nd + d]); }
+    return { fix: fix, F: Fv, total: total, gross: gross, nd: nd };
+  }
+
+  /* ---------- stresses: element centres to the nodes of each block ----------
+     Along each direction of a block, a value at a node is the straight line through the two nearest centres:
+     between two elements inside, carried outward at the ends. Blocks are not mixed for shells, so a fold stays sharp. */
+  function sizes(ex, b) {
+    var model = ex.model, X = model.X, c = model.conn, dim = b.dim, nen = dim.length === 2 ? 4 : 8, out = [], ax, e, k;
+    var mids = nen === 4 ? [[[3, 0], [1, 2]], [[0, 1], [2, 3]]] : [[[0, 3, 7, 4], [1, 2, 6, 5]], [[0, 1, 5, 4], [3, 2, 6, 7]], [[0, 1, 2, 3], [4, 5, 6, 7]]];
+    for (ax = 0; ax < dim.length; ax++) {
+      var h = new Float64Array(dim[ax]), cnt = new Float64Array(dim[ax]);
+      for (e = 0; e < b.ne; e++) {
+        var idx = [e % dim[0], Math.floor(e / dim[0]) % dim[1], dim.length === 3 ? Math.floor(e / (dim[0] * dim[1])) : 0], pa = [0, 0, 0], pb = [0, 0, 0], sA = mids[ax][0], sB = mids[ax][1];
+        for (k = 0; k < sA.length; k++) for (var d = 0; d < 3; d++) { pa[d] += X[3 * c[(b.e0 + e) * nen + sA[k]] + d]; pb[d] += X[3 * c[(b.e0 + e) * nen + sB[k]] + d]; }
+        h[idx[ax]] += Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]) / sA.length; cnt[idx[ax]]++;
+      }
+      for (k = 0; k < dim[ax]; k++) h[k] /= cnt[k];
+      out.push(h);
+    }
+    return out;
+  }
+  /* One pass along one direction: `src` has `n` entries along `ax`, the result has n + 1.
+     Inside, a node takes the straight line between the two centres beside it. At an end it takes the curve through the
+     three nearest centres (a straight line when there are only two), so a steep rise toward a free surface is not cut short. */
+  function spread(src, shape, ax, h, wrap, ncomp) {
+    var n = shape[ax], out = shape.slice(); out[ax] = n + 1;
+    var total = out[0] * out[1] * (out[2] || 1), dst = new Float64Array(total * ncomp), st = [1, shape[0], shape[0] * shape[1]], so = [1, out[0], out[0] * out[1]];
+    var o1 = (ax + 1) % 3, o2 = (ax + 2) % 3, n1 = shape[o1] || 1, n2 = shape[o2] || 1, i, a, b, c, W = [];
+    function end(i0, step) {   // weights of the centres i0, i0 + step, i0 + 2 step for the value at the outer side of element i0
+      var x0 = h[i0] / 2, x1 = h[i0] + h[i0 + step] / 2;
+      if (n < 3 || !QUAD) return [[i0, x1 / (x1 - x0)], [i0 + step, -x0 / (x1 - x0)]];
+      var x2 = h[i0] + h[i0 + step] + h[i0 + 2 * step] / 2;
+      return [[i0, x1 * x2 / ((x0 - x1) * (x0 - x2))], [i0 + step, x0 * x2 / ((x1 - x0) * (x1 - x2))], [i0 + 2 * step, x0 * x1 / ((x2 - x0) * (x2 - x1))]];
+    }
+    for (i = 0; i <= n; i++) {
+      if (n === 1) W.push([[0, 1]]);
+      else if (i > 0 && i < n) W.push([[i - 1, h[i] / (h[i - 1] + h[i])], [i, h[i - 1] / (h[i - 1] + h[i])]]);
+      else if (wrap) W.push([[n - 1, h[0] / (h[n - 1] + h[0])], [0, h[n - 1] / (h[n - 1] + h[0])]]);
+      else W.push(i === 0 ? end(0, 1) : end(n - 1, -1));
+    }
+    for (a = 0; a < n1; a++) for (b = 0; b < n2; b++) {
+      var base = a * st[o1] + b * st[o2], bout = a * so[o1] + b * so[o2];
+      for (i = 0; i <= n; i++) {
+        var po = (bout + i * so[ax]) * ncomp, w = W[i];
+        for (var k = 0; k < w.length; k++) { var ps = (base + w[k][0] * st[ax]) * ncomp, wk = w[k][1]; for (c = 0; c < ncomp; c++) dst[po + c] += wk * src[ps + c]; }
+      }
+    }
+    return { v: dst, shape: out };
+  }
+  function recover(ex, U) {
+    var cen = F.centres(ex.model, U), shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn);
+    ex.blocks.forEach(function (b) {
+      var h = b.h || (b.h = sizes(ex, b)), cur = { v: cen.subarray(b.e0 * 6, (b.e0 + b.ne) * 6), shape: [b.dim[0], b.dim[1], b.dim[2] || 1] }, ax;
+      for (ax = 0; ax < b.dim.length; ax++) cur = spread(cur.v, cur.shape, ax, h[ax], ax === 0 && b.wrap, 6);
+      if (shell) { per.push(cur.v); return; }
+      for (var i = 0; i < b.nodes.length; i++) { var n = b.nodes[i]; cnt[n]++; for (var c = 0; c < 6; c++) sum[n * 6 + c] += cur.v[i * 6 + c]; }
+    });
+    if (!shell) for (var i = 0; i < nn; i++) if (cnt[i]) for (var c = 0; c < 6; c++) sum[i * 6 + c] /= cnt[i];
+    return { blocks: per, nodal: sum };
+  }
+  /* Membrane plus or minus bending stress of a shell at a block node: side +1 top, -1 bottom, 0 mid-surface. Returns [sx, sy, txy] in the element's own axes. */
+  function shellStress(v, i, t, side) { var o = i * 6, k = side * 6 / (t * t); return [v[o] / t + k * v[o + 3], v[o + 1] / t + k * v[o + 4], v[o + 2] / t + k * v[o + 5]]; }
+  function blockIndex(b, node) { for (var i = 0; i < b.nodes.length; i++) if (b.nodes[i] === node) return i; return -1; }
+
+  function run(ex, cfg) {
+    var bc = conditions(ex, cfg), t0 = Date.now(), res = F.solve(ex.model, bc.fix, bc.F);
+    if (!res.ok) return res;
+    res.ms = Date.now() - t0; res.nd = bc.nd; res.fix = bc.fix; res.F = bc.F; res.load = bc.total; res.gross = bc.gross;
+    var nn = ex.model.X.length / 3, i, d, react = [0, 0, 0], mx = 0, at = -1;
+    for (i = 0; i < nn; i++) { for (d = 0; d < 3; d++) react[d] += res.R[i * bc.nd + d]; var m = Math.hypot(res.U[i * bc.nd], res.U[i * bc.nd + 1], res.U[i * bc.nd + 2]); if (m > mx) { mx = m; at = i; } }
+    res.react = react; res.maxU = mx; res.maxUAt = at;
+    var rec = recover(ex, res.U); res.rec = rec;
+    /* von Mises stress at the corners of every element, for colouring: 4 per shell element, 8 per brick */
+    var nen = ex.kind === 'shell' ? 4 : 8, ne = ex.model.conn.length / nen, vm = new Float32Array(ne * nen), top = 0, topAt = -1;
+    if (ex.kind === 'shell') {
+      ex.blocks.forEach(function (b, bi) {
+        var v = rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.dim[0], w = ni + 1, nodeVm = new Float32Array(b.nodes.length), k, e;
+        for (k = 0; k < b.nodes.length; k++) { var a = shellStress(v, k, t, 1), c = shellStress(v, k, t, -1); nodeVm[k] = Math.max(F.vonMises2(a[0], a[1], a[2]), F.vonMises2(c[0], c[1], c[2])); if (nodeVm[k] > top) { top = nodeVm[k]; topAt = b.nodes[k]; } }
+        for (e = 0; e < b.ne; e++) { var ii = e % ni, jj = (e / ni) | 0, q = jj * w + ii, o = (b.e0 + e) * 4; vm[o] = nodeVm[q]; vm[o + 1] = nodeVm[q + 1]; vm[o + 2] = nodeVm[q + w + 1]; vm[o + 3] = nodeVm[q + w]; }
+      });
+    } else {
+      var nv = new Float32Array(nn);
+      for (i = 0; i < nn; i++) { nv[i] = F.vonMises3(rec.nodal.subarray(i * 6, i * 6 + 6)); if (nv[i] > top) { top = nv[i]; topAt = i; } }
+      for (i = 0; i < ne * 8; i++) vm[i] = nv[ex.model.conn[i]];
+    }
+    res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
+    var pick = {
+      shell: function (bi, node, what, side) { var b = ex.blocks[bi], s = shellStress(rec.blocks[bi], blockIndex(b, node), cfg.mats[b.mat].t, side); return what === 'sx' ? s[0] : what === 'sy' ? s[1] : s[2]; },
+      solid: function (node, comp) { return rec.nodal[node * 6 + comp]; },
+      nearIndex: function (list, axis, val) { var best = 0; for (var k = 1; k < list.length; k++) if (abs(ex.model.X[3 * list[k] + axis] - val) < abs(ex.model.X[3 * list[best] + axis] - val)) best = k; return best; }
+    };
+    res.checks = ex.checks ? ex.checks(cfg, res, pick) : [];
+    res.checks.forEach(function (c) { c.diff = c.ref ? (c.fe - c.ref) / abs(c.ref) : 0; });
+    return res;
+  }
+  function runModes(ex, cfg, want) {
+    var bc = conditions(ex, cfg), t0 = Date.now(), res = F.modes(ex.model, bc.fix, want || 10);
+    if (!res.ok) return res;
+    res.ms = Date.now() - t0; res.nd = bc.nd;
+    res.refs = ex.modeChecks ? ex.modeChecks(cfg) : null;
+    return res;
+  }
+  /* The same in steps, for a screen that wants to stay alive: begin, then round() until it returns true, then end(). */
+  function modesSteps(ex, cfg, want) {
+    var bc = conditions(ex, cfg), st = F.modesBegin(ex.model, bc.fix, want || 10);
+    if (!st.ok) return st;
+    return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
+  }
+
+  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh };
+})(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
+if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
+
+/* FEM Sketch: ready-made plates, shells and solids, on a screen of their own beside the 2D sketch and the 3D floater.
+   Needs FEMS (core3s.js) and FEMSX (models3s.js). Turn it, tap a named edge or face to hold it or load it, Solve, Modes. */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || typeof FEMS === 'undefined' || typeof FEMSX === 'undefined') return;
+  var PI = Math.PI, AX = ['X', 'Y', 'Z'];
+  function $(id) { return document.getElementById(id); }
+  function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+  function trim(v, d) { return (+v.toFixed(d)).toString(); }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures, as in the floater
+  function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; if (a >= 1e4 && a < 1e15) return grp(v); return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
+  function n3(v) { var a = Math.abs(v); return a >= 1000 ? String(Math.round(v)) : a < 1e-9 ? '0' : String(+v.toPrecision(3)); }   // a typed value, as short as it can be
+  function grp(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function clock() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+  var KIND = { p: 'Pressure', f: 'Force', w: 'Dead load', h: 'Water', q: 'Torque' };
+  var SEA = 1025 * 9.81, YIELD = 355e6, VMAX = 1e6, HMAX = 1e4;   // the largest value the load box takes, in its own unit; the highest water level in m
+  var STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+  var AMPS = [0.25, 0.5, 1, 2, 4];
+  var RAMP = [[44, 123, 182], [0, 166, 202], [72, 190, 120], [245, 200, 70], [215, 25, 28]], LUT = new Uint8Array(768);
+  (function () {
+    for (var i = 0; i < 256; i++) { var x = i / 255 * (RAMP.length - 1), k = Math.min(RAMP.length - 2, Math.floor(x)), f = x - k; for (var c = 0; c < 3; c++) LUT[3 * i + c] = Math.round(RAMP[k][c] + (RAMP[k + 1][c] - RAMP[k][c]) * f); }
+  })();
+  function rampCss(t) { var i = Math.round(clamp(t, 0, 1) * 255); return 'rgb(' + LUT[3 * i] + ',' + LUT[3 * i + 1] + ',' + LUT[3 * i + 2] + ')'; }
+
+  var KEY = 'femsketch3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
+  var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
+  function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 's', open: false, az: AZ0, el: EL0, cfg: {} };
+  var ui = { on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true };
+  var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
+  var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
+  var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
+  var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
+  var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, hits = [];
+  var ghost = null, ghostKey = '', insL = 0, insR = 0;
+  var ptrs = {}, gest = null, placed = [], camSaved = false;
+
+  /* ---------- saved state ---------- */
+  function num(v, lo, hi, dflt) { v = +v; return isFinite(v) && v >= lo && v <= hi ? v : dflt; }
+  function save() { try { S.az = cam.az; S.el = cam.el; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage may be off */ } }
+  function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+  function load() {
+    try {
+      var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
+      if (FEMSX.LIST.some(function (x) { return x.id === d.id; })) S.id = d.id;
+      S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = d.field === 'u' ? 'u' : 's'; S.open = !!d.open;
+      S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
+      if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
+    } catch (e) { /* start fresh */ }
+  }
+  /* The settings of an example, from what was saved: anything that does not fit the example is dropped. */
+  function clean(ex, q) {
+    var c = FEMSX.defaults(ex); if (!q || typeof q !== 'object') return c;
+    try {
+      if (q.sup && typeof q.sup === 'object') { c.sup = {}; ex.regions.forEach(function (r) { var k = q.sup[r.name]; if (typeof k === 'string' && FEMSX.supportOf(r, k)) c.sup[r.name] = k; }); }
+      if (Array.isArray(q.loads)) {
+        c.loads = []; var seen = {};
+        q.loads.forEach(function (l) {
+          var r = l && ex.byName[l.r]; if (!r || seen[l.r] || r.loads.indexOf(l.k) < 0 || !isFinite(+l.v) || Math.abs(+l.v) > VMAX * 1e6 || (+l.v < 0 && l.k !== 'q')) return;
+          var o = { r: l.r, k: l.k, v: l.k === 'h' ? SEA : +l.v };
+          if (l.k === 'f') { var d = Array.isArray(l.d) ? l.d.map(Number) : [0, 0, -1], dl = Math.hypot(d[0], d[1], d[2]); o.d = dl > 0 && isFinite(dl) ? [d[0] / dl, d[1] / dl, d[2] / dl] : [0, 0, -1]; }
+          if (l.k === 'h') o.top = num(l.top, -HMAX, HMAX, topOf(ex, r));
+          seen[l.r] = 1; c.loads.push(o);
+        });
+      }
+      c.g = q.g ? 1 : 0;
+      if (Array.isArray(q.mats)) c.mats.forEach(function (m, i) {
+        var s = q.mats[i] || {}; m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
+      });
+    } catch (e) { return FEMSX.defaults(ex); }
+    return c;
+  }
+  /* the thickest a shell may be made here: beyond about a fifth of the span it is a solid, not a shell */
+  function tMax(ex) {
+    if (!ex.tMax) { var X = ex.model.X, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (var i = 0; i < X.length; i++) { var k = i % 3; if (X[i] < lo[k]) lo[k] = X[i]; if (X[i] > hi[k]) hi[k] = X[i]; } ex.tMax = Math.min(5, +(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 8).toPrecision(2)); }
+    return ex.tMax;
+  }
+  /* the water level a surface starts with: the example's own, or else the top of the surface */
+  function topOf(ex, r) {
+    var t; ex.def.loads.forEach(function (l) { if (l.r === r.name && l.k === 'h' && l.top !== undefined) t = l.top; });
+    if (t === undefined) { t = -Infinity; r.nodes.forEach(function (p) { t = Math.max(t, ex.model.X[3 * p + 2]); }); t = +t.toFixed(3); }
+    return t;
+  }
+  function sameAsStart() {
+    var d = FEMSX.defaults(EX);
+    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; })]); }
+    return key(d) === key(CFG);
+  }
+
+  /* ---------- the example and what is drawn of it ---------- */
+  function region(name) { return name && EX ? EX.byName[name] || null : null; }
+  function loadOn(name) { for (var i = 0; i < CFG.loads.length; i++) if (CFG.loads[i].r === name) return CFG.loads[i]; return null; }
+  function remodel() {
+    EX = FEMSX.build(S.id, S.level) || FEMSX.build((S.id = 'plate'), S.level);
+    CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
+    var m = EX.model, X = m.X, c = m.conn, i, k, e, f;
+    SHELL = EX.kind === 'shell'; ND = SHELL ? 6 : 3; nn = X.length / 3;
+    W0 = new Float32Array(X); W1 = new Float32Array(3 * nn);
+    X0 = new Float32Array(nn); Y0 = new Float32Array(nn); Z0 = new Float32Array(nn); X1 = new Float32Array(nn); Y1 = new Float32Array(nn); Z1 = new Float32Array(nn);
+    XS = X0; YS = Y0; ZS = Z0;
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (i = 0; i < nn; i++) for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], X[3 * i + k]); hi[k] = Math.max(hi[k], X[3 * i + k]); }
+    size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+    if (SHELL) {
+      nF = c.length / 4; FN = new Int32Array(c); FV = new Int32Array(4 * nF); FR = new Int16Array(nF).fill(-1); FID = new Int16Array(nF);
+      for (i = 0; i < 4 * nF; i++) FV[i] = i;
+      EX.blocks.forEach(function (b, bi) { for (var q = 0; q < b.ne; q++) FID[b.e0 + q] = bi + 1; });
+      EX.regions.forEach(function (r, ri) { if (r.elems) r.elems.forEach(function (el) { FR[el] = ri; }); });
+    } else {
+      var skin = EX.skin || FEMSX.outside(m), of = {};
+      EX.regions.forEach(function (r, ri) { if (r.faces) r.faces.forEach(function (q) { of[q[0] * 6 + q[1]] = ri; }); });
+      nF = skin.length; FN = new Int32Array(4 * nF); FV = new Int32Array(4 * nF); FR = new Int16Array(nF); FID = new Int16Array(nF);
+      for (i = 0; i < nF; i++) {
+        e = skin[i][0]; f = skin[i][1]; var fc = FEMS.FACE[f], n = [0, 0, 0, 0], cx = [0, 0, 0], fx = [0, 0, 0];
+        for (k = 0; k < 4; k++) n[k] = c[8 * e + fc[k]];
+        for (k = 0; k < 8; k++) { var p = c[8 * e + k]; cx[0] += X[3 * p] / 8; cx[1] += X[3 * p + 1] / 8; cx[2] += X[3 * p + 2] / 8; }
+        for (k = 0; k < 4; k++) { fx[0] += X[3 * n[k]] / 4; fx[1] += X[3 * n[k] + 1] / 4; fx[2] += X[3 * n[k] + 2] / 4; }
+        var ux = X[3 * n[2]] - X[3 * n[0]], uy = X[3 * n[2] + 1] - X[3 * n[0] + 1], uz = X[3 * n[2] + 2] - X[3 * n[0] + 2], vx = X[3 * n[3]] - X[3 * n[1]], vy = X[3 * n[3] + 1] - X[3 * n[1] + 1], vz = X[3 * n[3] + 2] - X[3 * n[1] + 2];
+        var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, out = nx * (fx[0] - cx[0]) + ny * (fx[1] - cx[1]) + nz * (fx[2] - cx[2]) >= 0;
+        for (k = 0; k < 4; k++) { var s = out ? k : 3 - k; FN[4 * i + k] = n[s]; FV[4 * i + k] = 8 * e + fc[s]; }
+        if (!out) { nx = -nx; ny = -ny; nz = -nz; }
+        FR[i] = of[e * 6 + f] === undefined ? -1 : of[e * 6 + f];
+        /* an outline is drawn where this number changes: a named face, or else the side of the body the face looks to */
+        var ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+        FID[i] = FR[i] >= 0 ? FR[i] + 1 : 100 + (ax >= ay && ax >= az ? (nx > 0 ? 0 : 1) : ay >= az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5));
+      }
+    }
+    FT = new Float32Array(4 * nF);
+    RF = EX.regions.map(function () { return []; });
+    for (i = 0; i < nF; i++) if (FR[i] >= 0) RF[FR[i]].push(i);
+    var seen = {}, list = [];
+    for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (!seen[key]) { seen[key] = 1; list.push(a, b); } }
+    EL = new Int32Array(list);
+    refreshLoads();
+  }
+  /* The nodal forces of each load by itself, for the arrows. */
+  function refreshLoads() {
+    LV = [];
+    CFG.loads.forEach(function (l) {
+      var r = EX.byName[l.r]; if (!r || !l.v) return;
+      var q = { l: l, r: r, F: null, mag: null, top: 0 };
+      if (l.k !== 'q') {
+        q.F = FEMSX.conditions(EX, { sup: {}, loads: [l], g: 0, mats: CFG.mats }).F; q.mag = new Float32Array(nn);
+        for (var i = 0; i < nn; i++) { q.mag[i] = Math.hypot(q.F[i * ND], q.F[i * ND + 1], q.F[i * ND + 2]); if (q.mag[i] > q.top) q.top = q.mag[i]; }
+      }
+      LV.push(q);
+    });
+  }
+  function unknowns() { var bc = FEMSX.conditions(EX, CFG), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
+  /* 1 a load changed, 2 a support or a value of the model changed: the result goes, and with 2 the vibration modes too */
+  /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
+  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; hideToast(); }
+  function changed(what) {
+    ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
+    if (what !== 1) ui.modes = null;
+    if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = 'view';
+    if (ui.mode === 'modes') setModeShape();
+    refreshLoads(); save(); sync(); draw();
+  }
+
+  /* ---------- camera ---------- */
+  function basis() {
+    var ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+    return { r: [-sa, ca, 0], u: [-se * ca, -se * sa, ce], d: [ce * ca, ce * sa, se] };
+  }
+  function fitView() {
+    if (!cw || !nn) return;
+    var B = basis(), x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, i;
+    for (i = 0; i < nn; i++) {
+      var x = W0[3 * i] * B.r[0] + W0[3 * i + 1] * B.r[1], y = W0[3 * i] * B.u[0] + W0[3 * i + 1] * B.u[1] + W0[3 * i + 2] * B.u[2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    var mx = Math.min(64, 0.17 * cw), my = Math.min(96, 0.3 * ch);   // room for the labels, less of it on a small or a wide and low screen
+    cam.s = Math.max(1e-6, Math.min((cw - mx) / Math.max(1e-9, x1 - x0), (ch - my) / Math.max(1e-9, y1 - y0)));
+    cam.ox = cw / 2 - cam.s * (x0 + x1) / 2; cam.oy = ch / 2 + cam.s * (y0 + y1) / 2; cam.fitted = true; cam.auto = true;
+  }
+  function zoomAt(x, y, k) {
+    var base = Math.min(cw, ch) / size, s = clamp(cam.s * k, base * 0.15, base * 60); k = s / cam.s; cam.s = s; cam.auto = false;
+    cam.ox = x - (x - cam.ox) * k; cam.oy = y - (y - cam.oy) * k;
+  }
+  function project(W, B, X, Y, Z) {
+    var s = cam.s * rs, ox = cam.ox * rs, oy = cam.oy * rs, r = B.r, u = B.u, d = B.d;
+    for (var i = 0, j = 0; i < nn; i++, j += 3) {
+      var x = W[j], y = W[j + 1], z = W[j + 2];
+      X[i] = ox + s * (x * r[0] + y * r[1]); Y[i] = oy - s * (x * u[0] + y * u[1] + z * u[2]); Z[i] = x * d[0] + y * d[1] + z * d[2];
+    }
+  }
+
+  /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
+  function palette() {
+    var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113] }
+      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38] };
+  }
+  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, id, useT, shade) {
+    var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (!(area > 1e-9 || area < -1e-9)) return;
+    var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
+    var miny = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxy = Math.min(bh - 1, Math.ceil(Math.max(ay, by, cy)));
+    if (minx > maxx || miny > maxy) return;
+    if (minx < rx0) rx0 = minx; if (maxx > rx1) rx1 = maxx; if (miny < ry0) ry0 = miny; if (maxy > ry1) ry1 = maxy;
+    var inv = 1 / area, d0 = -(cy - by) * inv, d1 = -(ay - cy) * inv, d2 = -d0 - d1, data = img.data, px = minx + 0.5, E = -1e-5;
+    for (var y = miny; y <= maxy; y++) {
+      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1, o = y * bw + minx;
+      for (var x = minx; x <= maxx; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
+        if (w0 < E || w1 < E || w2 < E) continue;
+        var z = w0 * az + w1 * bz + w2 * cz;
+        if (z <= zb[o]) continue;
+        zb[o] = z; idb[o] = id;
+        var q = o << 2;
+        if (useT) { var t = w0 * at + w1 * bt + w2 * ct, k = 3 * (t <= 0 ? 0 : t >= 1 ? 255 : (t * 255) | 0); data[q] = LUT[k] * shade; data[q + 1] = LUT[k + 1] * shade; data[q + 2] = LUT[k + 2] * shade; }
+        else { data[q] = r; data[q + 1] = g; data[q + 2] = b; }
+        data[q + 3] = 255;
+      }
+    }
+  }
+  /* the colour of each named face in the plain picture: picked, held, loaded, or offered for a tap */
+  function tints() {
+    var out = [pal.dry], pick = ui.mode === 'support' || ui.mode === 'load';
+    function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+    EX.regions.forEach(function (r) {
+      var c = pal.dry;
+      if (r.type === 'face') {
+        var l = loadOn(r.name), offered = pick && (ui.mode === 'support' ? r.sup.length : r.loads.length);
+        if (CFG.sup[r.name]) c = mix(c, pal.sup3, 0.42);
+        if (l && l.v) c = mix(c, pal.load3, 0.26);
+        if (offered) c = mix(c, pal.acc3, 0.12);
+        if (pick && ui.sel === r.name) c = mix(pal.dry, pal.acc3, 0.5);
+      }
+      out.push(c);
+    });
+    return out;
+  }
+  /* style: 0 plain, 1 ghost of the original shape, 2 coloured by the result */
+  function raster(W, X, Y, Z, B, style) {
+    var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
+    var RC = style === 0 ? tints() : null, i;
+    for (i = 0; i < nF; i++) {
+      var o = 4 * i, a = FN[o], b = FN[o + 1], c = FN[o + 2], e = FN[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
+      var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
+      var face = nx * d[0] + ny * d[1] + nz * d[2], back = face <= 0;
+      if (back) { if (!SHELL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides
+      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : style === 0 ? RC[FR[i] + 1] : pal.dry;
+      if (style === 1) sh = 0.86 + 0.14 * sh; else if (style === 2) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;   // result colours are shaded only lightly, so they still match the scale
+      var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh, id = FID[i], t = style === 2;
+      tri(X[a], Y[a], Z[a], FT[o], X[b], Y[b], Z[b], FT[o + 1], X[c], Y[c], Z[c], FT[o + 2], r, g, bl, id, t, sh);
+      tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh);
+    }
+  }
+  /* the element edges, kept only where they lie on what is in front */
+  function meshLines(X, Y, Z) {
+    for (var q = 0; q < EL.length; q += 2) {
+      var a = EL[q], b = EL[q + 1], x0 = X[a], y0 = Y[a], dx = X[b] - x0, dy = Y[b] - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+      if (n < 1) n = 1; if (n > 6000) continue;
+      var sx1 = dx / n, sy1 = dy / n, sz1 = (Z[b] - Z[a]) / n, z0 = Z[a];
+      for (var i = 0; i <= n; i++) {
+        var x = (x0 + sx1 * i) | 0, y = (y0 + sy1 * i) | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) continue;
+        var o = y * bw + x; if (idb[o] && z0 + sz1 * i >= zb[o] - zeps) em[o] |= 1;
+      }
+    }
+  }
+  function outline() {
+    var x, y, o, id, xa = Math.max(1, rx0), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(1, ry0), yb = Math.min(bh - 1, ry1 + 1);
+    if (xa > xb || ya > yb) return;
+    for (y = ya; y <= yb; y++) {
+      o = y * bw + xa;
+      for (x = xa; x <= xb; x++, o++) { id = idb[o]; if (id !== idb[o - 1]) em[id ? o : o - 1] |= 2; if (id !== idb[o - bw]) em[id ? o : o - bw] |= 2; }
+    }
+  }
+  /* darken the marked pixels: 1 an element edge, 2 an outline */
+  function marks(kMesh, kOut) {
+    var data = img.data, x, y, o, xa = Math.max(0, rx0 - 1), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(0, ry0 - 1), yb = Math.min(bh - 1, ry1 + 1);
+    for (y = ya; y <= yb; y++) {
+      o = y * bw + xa;
+      for (x = xa; x <= xb; x++, o++) if (em[o]) { var k = em[o] & 2 ? kOut : kMesh, q = o << 2; em[o] = 0; data[q] *= k; data[q + 1] *= k; data[q + 2] *= k; if (data[q + 3] < 200) data[q + 3] = 200; }
+    }
+  }
+  function box0() { rx0 = bw; ry0 = bh; rx1 = -1; ry1 = -1; }
+  function showing() { return !!D && ((ui.mode === 'result' && !!ui.result) || (ui.mode === 'modes' && !!ui.modes)); }
+  function draw() { if (raf < 0) stopRaf(); if (raf || !ui.on) return; if (window.requestAnimationFrame) raf = window.requestAnimationFrame(frame); else raf = setTimeout(frame, 16); }
+  function stopRaf() { if (raf < 0) clearTimeout(-raf); else if (raf) { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); else clearTimeout(raf); } raf = 0; }
+  function drawNow() { stopRaf(); frame(clock()); }
+  function frame(now) {
+    raf = 0; if (!ui.on || !img || !EX) return;
+    now = now || clock();
+    var B = basis(), def = showing(), i, f = 1, more = false, t0 = clock();
+    if (def) {
+      if (ui.mode === 'modes') { if (!calm && ui.play) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
+      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
+    }
+    zeps = 2.5 / (cam.s * rs) + 1e-6 * size;
+    project(W0, B, X0, Y0, Z0);
+    if (def) {
+      /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
+      var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0]].join(',');
+      if (ghost && ghostKey === key && ghost.length === img.data.length) img.data.set(ghost);
+      else {
+        img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0();
+        raster(W0, X0, Y0, Z0, B, 1); outline(); marks(1, 0.8);
+        if (!ghost || ghost.length !== img.data.length) ghost = new Uint8ClampedArray(img.data.length);
+        ghost.set(img.data); ghostKey = key;
+      }
+      zb.fill(-Infinity); idb.fill(0); box0();
+      var k = f * (ui.mode === 'modes' ? size * 0.05 * ui.amp : ui.scale);
+      for (i = 0; i < 3 * nn; i++) W1[i] = W0[i] + k * D[i];
+      project(W1, B, X1, Y1, Z1);
+      raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); outline(); marks(0.8, 0.55);
+      XS = X1; YS = Y1; ZS = Z1;
+    } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
+    rctx.putImageData(img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
+    ctx.setTransform(os, 0, 0, os, 0, 0);
+    overlays(B, def);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    /* a moving picture is drawn about 30 times a second at most, which is smooth enough and keeps the phone cool */
+    if (more && !paused) { var wait = 33 - (clock() - t0); if (wait > 4 && window.requestAnimationFrame) { if (!raf) raf = -setTimeout(function () { raf = 0; draw(); }, wait - 4); } else draw(); }
+  }
+  function sx(v) { return XS[v] / rs; }
+  function sy(v) { return YS[v] / rs; }
+  /* is this node in front in the picture as it is drawn now */
+  function vis(n) { var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false; return ZS[n] >= zb[y * bw + x] - 2 * zeps; }
+  function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
+  function label(txt, x, y, col, align, plain) {
+    font(12, !plain); ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = 3.5; ctx.strokeText(txt, x, y); ctx.fillStyle = col; ctx.fillText(txt, x, y);
+  }
+  /* a name with a second line under it, kept on the screen; r makes it a place to tap */
+  function tag(a, b, x, y, col, r) {
+    font(12, true); var w = ctx.measureText(a).width; if (b) { font(12, false); w = Math.max(w, ctx.measureText(b).width); }
+    var h = b ? 30 : 16, x0, y0, j, k, free;
+    x = clamp(x, 6 + w / 2, cw - 6 - w / 2);
+    /* move it down or up by its own height until it is clear of the labels already there */
+    for (k = 0; k < 7; k++) {
+      y0 = clamp(y + (k % 2 ? 1 : -1) * ((k + 1) >> 1) * (h + 2), 12, ch - (b ? 26 : 12)); x0 = x - w / 2; free = true;
+      for (j = 0; j < placed.length; j++) { var q = placed[j]; if (x0 < q[2] && x0 + w > q[0] && y0 - 8 < q[3] && y0 - 8 + h > q[1]) { free = false; break; } }
+      if (free) break;
+    }
+    if (!free) {   // no room above or below: try beside it, which a wide and low screen has
+      for (k = 1; k < 7 && !free; k++) {
+        var xs = clamp(x + (k % 2 ? 1 : -1) * ((k + 1) >> 1) * (w * 0.6 + 14), 6 + w / 2, cw - 6 - w / 2); y0 = clamp(y, 12, ch - (b ? 26 : 12)); x0 = xs - w / 2; free = true;
+        for (j = 0; j < placed.length; j++) { var q2 = placed[j]; if (x0 < q2[2] && x0 + w > q2[0] && y0 - 8 < q2[3] && y0 - 8 + h > q2[1]) { free = false; break; } }
+        if (free) x = xs;
+      }
+      if (!free) y0 = clamp(y, 12, ch - (b ? 26 : 12));
+    }
+    y = y0; placed.push([x - w / 2, y - 8, x + w / 2, y - 8 + h]);
+    label(a, x, y, col); if (b) label(b, x, y + 14, col, 'center', true);
+    if (r) hits.push({ x0: x - w / 2 - 8, x1: x + w / 2 + 8, y0: y - 12, y1: y + (b ? 26 : 12), r: r });
+  }
+  function arrow(x0, y0, x1, y1, col, dbl, w) {
+    var dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy); if (!(l > 0.5)) return; dx /= l; dy /= l;
+    function head(x, y, sz) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx * sz - dy * sz * 0.5, y - dy * sz + dx * sz * 0.5); ctx.lineTo(x - dx * sz + dy * sz * 0.5, y - dy * sz - dx * sz * 0.5); ctx.closePath(); ctx.fill(); }
+    var hs = Math.min(9, l * 0.6);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = (w || 2.2) + 2.4; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w || 2.2; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
+    head(x1, y1, hs); if (dbl) head(x1 - dx * hs * 0.8, y1 - dy * hs * 0.8, hs);
+  }
+  /* a direction in the model as it looks on the screen: [right, down, towards the eye] */
+  function onScreen(B, v) { return [v[0] * B.r[0] + v[1] * B.r[1] + v[2] * B.r[2], -(v[0] * B.u[0] + v[1] * B.u[1] + v[2] * B.u[2]), v[0] * B.d[0] + v[1] * B.d[1] + v[2] * B.d[2]]; }
+  /* the visible node nearest the middle of what can be seen of a region, or -1 */
+  function anchor(r, ok) {
+    var nodes = r.nodes, step = Math.max(1, (nodes.length / 300) | 0), mx = 0, my = 0, c = 0, i, n, best = -1, bd = Infinity;
+    for (i = 0; i < nodes.length; i += step) { n = nodes[i]; if ((ok && !ok(n)) || !vis(n)) continue; mx += XS[n]; my += YS[n]; c++; }
+    if (!c) return -1; mx /= c; my /= c;
+    for (i = 0; i < nodes.length; i += step) { n = nodes[i]; if ((ok && !ok(n)) || !vis(n)) continue; var q = (XS[n] - mx) * (XS[n] - mx) + (YS[n] - my) * (YS[n] - my); if (q < bd) { bd = q; best = n; } }
+    return best;
+  }
+  /* where a named edge or face is in the picture: the middle of what can be seen of it. A face that is turned away or covered is given at its rim, marked as behind. */
+  function spot(r) {
+    if (!r) return null;
+    if (r.type === 'face') {
+      var list = RF[EX.regions.indexOf(r)] || [], step = Math.max(1, (list.length / 400) | 0), pts = [], mx = 0, my = 0, i, k, best = 0, bd = Infinity;
+      for (i = 0; i < list.length; i += step) {
+        var o = 4 * list[i], x = 0, y = 0, z = 0;
+        for (k = 0; k < 4; k++) { x += XS[FN[o + k]] / 4; y += YS[FN[o + k]] / 4; z += ZS[FN[o + k]] / 4; }
+        var px = x | 0, py = y | 0; if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
+        var q = py * bw + px; if (idb[q] !== FID[list[i]] || z < zb[q] - 2 * zeps) continue;
+        pts.push(x, y); mx += x; my += y;
+      }
+      if (pts.length) {
+        mx /= pts.length / 2; my /= pts.length / 2;
+        for (i = 0; i < pts.length; i += 2) { var d = (pts[i] - mx) * (pts[i] - mx) + (pts[i + 1] - my) * (pts[i + 1] - my); if (d < bd) { bd = d; best = i; } }
+        return { x: pts[best] / rs, y: pts[best + 1] / rs, behind: false };
+      }
+    }
+    var a = anchor(r); return a < 0 ? null : { x: sx(a), y: sy(a), behind: r.type === 'face' };
+  }
+  /* the part of an edge that is in front, as one path; false when none of it is */
+  function edgePath(r) {
+    var s = r.segs, any = false; ctx.beginPath();
+    for (var i = 0; i < s.length; i += 2) if (vis(s[i]) && vis(s[i + 1])) { ctx.moveTo(sx(s[i]), sy(s[i])); ctx.lineTo(sx(s[i + 1]), sy(s[i + 1])); any = true; }
+    return any;
+  }
+  function unitOf(k) { return k === 'p' ? (SHELL ? 'kPa' : 'MPa') : k === 'f' ? 'kN' : k === 'w' ? 'kPa' : k === 'h' ? 'm' : 'kN·m'; }
+  function factor(k) { return k === 'p' ? (SHELL ? 1e3 : 1e6) : k === 'h' ? 1 : 1e3; }
+  function shown(l) { return l.k === 'h' ? l.top : l.v / factor(l.k); }
+  function loadText(l) { var v = n3(Math.abs(shown(l))); return l.k === 'h' ? 'Sea water to ' + n3(l.top) + ' m' : l.k === 'w' ? v + ' kPa weight' : v + ' ' + unitOf(l.k); }
+  function supText(r) { var s = FEMSX.supportOf(r, CFG.sup[r.name]); return s ? s.label : 'Free'; }
+  function drawLoads(B) {
+    LV.forEach(function (q) {
+      var l = q.l, r = q.r, col = pal.load, i, n;
+      if (l.k === 'q') {   // a torque: a double arrow along the axis of the ring, from its middle
+        var c = [0, 0, 0]; r.nodes.forEach(function (p) { c[0] += W0[3 * p] / r.nodes.length; c[1] += W0[3 * p + 1] / r.nodes.length; c[2] += W0[3 * p + 2] / r.nodes.length; });
+        var e = [0, 0, 0]; e[r.axis || 0] = l.v < 0 ? -1 : 1; var sd = onScreen(B, e), o = onScreen(B, c), x = cam.ox + cam.s * o[0], y = cam.oy + cam.s * o[1], len = Math.hypot(sd[0], sd[1]);
+        if (len > 0.18) { arrow(x, y, x + sd[0] / len * 46, y + sd[1] / len * 46, col, true); tag(loadText(l), '', x + sd[0] / len * 56, y + sd[1] / len * 56 - 12, col); } else tag(loadText(l) + ' about ' + AX[r.axis || 0], '', x, y, col);
+        return;
+      }
+      function loaded(p) { return q.mag[p] > 1e-9 * q.top; }
+      var a = anchor(r, loaded); if (a < 0) return;
+      var picks = [a];
+      if (l.k !== 'f') {   // a spread load: a few arrows, well apart
+        var step = Math.max(1, (r.nodes.length / 300) | 0), cand = [], gap = 52 * rs;
+        for (i = 0; i < r.nodes.length; i += step) { n = r.nodes[i]; if (loaded(n) && vis(n)) cand.push(n); }
+        while (picks.length < 6) {
+          var best = -1, bd = gap * gap;
+          for (i = 0; i < cand.length; i++) { n = cand[i]; var m = Infinity; for (var j = 0; j < picks.length; j++) { var p = picks[j], dd = (XS[n] - XS[p]) * (XS[n] - XS[p]) + (YS[n] - YS[p]) * (YS[n] - YS[p]); if (dd < m) m = dd; } if (m > bd) { bd = m; best = n; } }
+          if (best < 0) break; picks.push(best);
+        }
+      }
+      var zlo = Infinity; if (l.k === 'h') r.nodes.forEach(function (p) { zlo = Math.min(zlo, W0[3 * p + 2]); });
+      picks.forEach(function (p, ix) {
+        var F = q.F, sd = onScreen(B, [F[p * ND], F[p * ND + 1], F[p * ND + 2]]), fl = Math.hypot(sd[0], sd[1], sd[2]), x = sx(p), y = sy(p), l2 = Math.hypot(sd[0], sd[1]) / fl;
+        var len = l.k === 'f' ? 46 : 28; if (l.k === 'h') len = 10 + 26 * clamp((l.top - W0[3 * p + 2]) / Math.max(1e-9, l.top - zlo), 0, 1);
+        var txt = ix === 0 && ui.mode !== 'support' ? loadText(l) : '';
+        if (l2 < 0.2) {   // towards the eye or away from it
+          ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * PI); ctx.stroke();
+          ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * PI); ctx.stroke();
+          if (sd[2] > 0) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 2 * PI); ctx.fill(); } else { ctx.beginPath(); ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4); ctx.stroke(); }
+          if (txt) tag(txt, '', x, y - 18, col);
+        } else {
+          var ux = sd[0] / fl / l2, uy = sd[1] / fl / l2;
+          arrow(x - ux * len, y - uy * len, x, y, col, false, l.k === 'f' ? 2.6 : 1.8);
+          if (txt) tag(txt, '', x - ux * (len + 10) + (ux < -0.3 ? 24 : ux > 0.3 ? -24 : 0), y - uy * (len + 12), col);
+        }
+      });
+    });
+    if (CFG.g) { arrow(18 + insL, 14, 18 + insL, 36, pal.load, false, 2); label('Own weight', 30 + insL, 25, pal.load, 'left'); }
+  }
+  function overlays(B, def) {
+    var i, pick = ui.mode === 'support' || ui.mode === 'load';
+    hits = []; placed = [];
+    if (!def) {
+      /* held edges, then the edges offered for a tap, then the picked one */
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+      EX.regions.forEach(function (r) {
+        if (r.type !== 'edge') return;
+        var held = !!CFG.sup[r.name], offered = pick && (ui.mode === 'support' ? r.sup.length : r.loads.length), sel = pick && ui.sel === r.name;
+        if (!held && !offered && !sel) return;
+        if (!edgePath(r)) return;
+        ctx.strokeStyle = pal.halo; ctx.lineWidth = sel ? 8 : 6.5; ctx.stroke();
+        if (sel) { ctx.strokeStyle = pal.accent; ctx.lineWidth = 5; ctx.stroke(); }
+        else if (held) { ctx.strokeStyle = pal.sup; ctx.lineWidth = 3.6; ctx.stroke(); }
+        else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
+      });
+      drawLoads(B);
+      if (pick) EX.regions.forEach(function (r) {
+        if (!(ui.mode === 'support' ? r.sup.length : r.loads.length)) return;
+        var p = spot(r); if (!p) return;
+        var sel = ui.sel === r.name, l = loadOn(r.name), second = ui.mode === 'support' ? supText(r) : (l && l.v ? '' : 'no load');
+        tag(r.name + (p.behind ? ' (behind)' : ''), second, p.x, p.y + (r.type === 'edge' ? 16 : 0), sel ? pal.accent : ui.mode === 'support' && CFG.sup[r.name] ? pal.sup : pal.strong, r);
+      });
+    }
+    /* a value read off with a tap */
+    if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
+      var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
+      ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
+      tag(f3(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]) * 1e3) + ' mm', f3(ui.nodeVm[p] / 1e6) + ' MPa', x, y - 30, pal.strong);
+    }
+    /* axes in the corner */
+    var cx = 30 + insL, cy = ch - 30, cols = ['#dc2626', '#16a34a', '#2563eb'];
+    for (i = 0; i < 3; i++) { var e = [0, 0, 0]; e[i] = 1; var a = onScreen(B, e); ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a[0] * 20, cy + a[1] * 20); ctx.stroke(); label(AX[i], cx + a[0] * 28, cy + a[1] * 28, cols[i]); }
+    /* colour scale */
+    if (def) {
+      var w = 124, x0 = cw - w - 12 - insR, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0), modes = ui.mode === 'modes';
+      for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
+      ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
+      label('0', x0, y0 - 9, pal.text, 'left');
+      label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : S.field === 'u' ? f3(ui.maxShown * 1e3) + ' mm' : f3(ui.maxShown / 1e6) + ' MPa', x0 + w, y0 - 9, pal.text, 'right');
+      label(modes ? 'Peak at unit modal mass' : S.field === 'u' ? 'Movement' : 'Stress (von Mises)', x0 + w, y0 - 25, pal.text, 'right', true);
+    }
+  }
+
+  /* ---------- solving and results ---------- */
+  function nice(v) { for (var i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] <= v) return STEPS[i]; return STEPS[0]; }
+  function setField(rescale) {
+    var r = ui.result; if (!r) return;
+    var U = r.U, i, k, mx = r.maxU, top = r.maxVm;
+    D = new Float32Array(3 * nn);
+    for (i = 0; i < nn; i++) { D[3 * i] = U[i * ND]; D[3 * i + 1] = U[i * ND + 1]; D[3 * i + 2] = U[i * ND + 2]; }
+    if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
+    for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
+    if (S.field === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = mx > 0 ? Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]) / mx : 0; } ui.maxShown = mx; }
+    else { for (i = 0; i < 4 * nF; i++) FT[i] = top > 0 ? r.vm[FV[i]] / top : 0; ui.maxShown = top; }
+    if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
+  }
+  function replay() { ui.anim = 0; animT0 = clock(); draw(); }
+  function warnings() {
+    var r = ui.result, w = [];
+    if (!r) return w;
+    if (r.maxU > 0.05 * size) w.push('The movement is large for the size of the structure, so this small-movement calculation is no longer accurate.');
+    else if (EX.flat && r.maxU > CFG.mats[0].t) w.push('The plate sags more than its own thickness. A real plate then also carries the load by stretching, so its true movement and bending stress are smaller than shown.');
+    if (r.maxVm > YIELD && CFG.mats[0].E > 150e9 && CFG.mats[0].E < 260e9) w.push('The largest stress is above 355 MPa, the yield stress of common structural steel. Steel would have yielded there, and this elastic result is not valid beyond that point.');
+    return w;
+  }
+  function blurVal() { var a = document.activeElement; if (a && (a.id === 'loadSVal')) a.blur(); }
+  function solveNow() {
+    var r;
+    try { r = FEMSX.run(EX, CFG); }
+    catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
+    if (!r.ok) {
+      var water = r.error === 'noload' && CFG.loads.some(function (l) { return l.k === 'h' && l.v; });
+      toast(water ? 'The water level is at or below the lowest point of that surface, so the water presses on nothing. Raise the level.' : r.msg, 'warn', 6000); return false;
+    }
+    ui.result = r; ui.probe = -1;
+    setField(true); ui.mode = 'result'; sync(); resizeSoon(); replay();
+    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else hideToast();
+    return true;
+  }
+  function solve() {
+    blurVal(); if (busy && busyKind === 'solve') return;
+    cancelJob();   // Solve pressed while the vibration modes are being worked out: the modes give way
+    busy = true; busyKind = 'solve'; var my = ++jobNo; toast('Solving ' + grp(unknowns()) + ' unknowns...', '', 20000);
+    setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(); }, 30);
+  }
+  function resizeSoon() { if (window.requestAnimationFrame) window.requestAnimationFrame(resize); else resize(); }
+  function setMode(m) {
+    if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
+    if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
+    ui.mode = m; if (m !== 'support' && m !== 'load') ui.sel = null; else if (ui.sel) { var r = region(ui.sel); if (!r || !(m === 'support' ? r.sup.length : r.loads.length)) ui.sel = null; }
+    sync(); draw(); resizeSoon();
+  }
+  function modesDone(r, from) {
+    var list = r.modes.filter(function (q) { return !q.rigid; });
+    if (!list.length) { toast('No vibration mode was found.', 'warn'); return false; }
+    ui.modes = { list: list, mass: r.mass, nRigid: r.modes.length - list.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
+    /* show them at once, unless the user has gone on to something else in the meantime */
+    if (ui.on && (from === undefined || (ui.mode === from && $('backdrop').hidden))) { hideToast(); setMode('modes'); }
+    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
+    return true;
+  }
+  /* how many modes to ask for: a body that is not held at all has six that are no vibration */
+  function askFor(want) { return (want || ui.want) + (Object.keys(CFG.sup).length || EX.hold.length ? 0 : 6); }
+  function modesNow(want) {
+    var r;
+    try { r = FEMSX.runModes(EX, CFG, askFor(want)); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
+    if (!r.ok) { toast(r.msg, 'warn', 6000); return false; }
+    return modesDone(r);
+  }
+  /* the same in short steps, so the screen stays alive and says how far it is */
+  function runModes(want) {
+    blurVal(); if (busy) return;
+    if (want) ui.want = want;
+    busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode;
+    toast('Working out the vibration modes...', '', 120000);
+    function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
+    function step() {
+      if (my !== jobNo) return;
+      var done;
+      try {
+        if (!job) { job = FEMSX.modesSteps(EX, CFG, askFor()); if (!job.ok) { fail(job.msg); return; } }
+        done = job.round();
+        if (done === 'illcond') { fail(FEMS.MSG.illcond); return; }
+        if (!done) { toast('Working out the vibration modes... round ' + job.st.it, '', 120000); setTimeout(step, 0); return; }
+        var r = job.end(); busy = false; busyKind = ''; modesDone(r, from);
+      } catch (err) { if (window.console) console.error(err); fail('The calculation stopped on an unexpected error.'); }
+    }
+    setTimeout(step, 30);
+  }
+  function setModeShape() {
+    var md = ui.modes.list[ui.modeIx], sh = md.shape, i, k;
+    D = new Float32Array(3 * nn);
+    for (i = 0; i < nn; i++) { D[3 * i] = sh[i * ND]; D[3 * i + 1] = sh[i * ND + 1]; D[3 * i + 2] = sh[i * ND + 2]; }
+    for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]); }
+    animT0 = clock() - 425;   // starts at the full swing, so a paused mode shows its shape
+  }
+
+  /* ---------- touch ---------- */
+  function pos(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  function nPtr() { return Object.keys(ptrs).length; }
+  function two() { var k = Object.keys(ptrs), a = ptrs[k[0]], b = ptrs[k[1]]; return { cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])) }; }
+  function anchor2() { var t = two(); gest = { kind: 'two', cx: t.cx, cy: t.cy, d: t.d, moved: true }; }
+  function onDown(e) {
+    if (e.pointerType === 'mouse' && e.button > 2) return;
+    blurVal();
+    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
+    try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
+    var p = pos(e); ptrs[e.pointerId] = p;
+    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
+    else anchor2();
+    if (e.cancelable) e.preventDefault();
+  }
+  function onMove(e) {
+    if (!(e.pointerId in ptrs) || !gest) return;
+    var p = pos(e); ptrs[e.pointerId] = p;
+    if (gest.kind === 'wait') return;
+    if (gest.kind === 'two') {
+      if (nPtr() < 2) return;
+      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; draw(); return;
+    }
+    if (!gest.moved) { if (Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; gest.x = p[0]; gest.y = p[1]; return; }
+    var dx = p[0] - gest.x, dy = p[1] - gest.y; gest.x = p[0]; gest.y = p[1];
+    if (gest.kind === 'pan') { cam.ox += dx; cam.oy += dy; cam.auto = false; } else { cam.az -= dx * 0.009; cam.el = clamp(cam.el + dy * 0.009, -1.5, 1.5); }
+    draw();
+  }
+  function onUp(e) {
+    if (!(e.pointerId in ptrs)) return;
+    delete ptrs[e.pointerId];
+    var n = nPtr();
+    if (gest && (gest.kind === 'turn' || gest.kind === 'pan') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
+    if (n === 0) { gest = null; saveSoon(); }
+    else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
+    else anchor2();
+  }
+  function onWheel(e) { var p = pos(e), dy = +e.deltaY; if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
+  /* the named edge or face at a point of the screen, among those the test accepts: a label first, then an edge close by, then the face under the finger */
+  function regionAt(x, y, ok) {
+    var i, best = null, bd = 24 * 24;
+    for (i = hits.length - 1; i >= 0; i--) { var h = hits[i]; if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1 && ok(h.r)) return h.r; }
+    EX.regions.forEach(function (r) {
+      if (r.type !== 'edge' || !ok(r)) return;
+      for (var q = 0; q < r.segs.length; q += 2) {
+        var a = r.segs[q], b = r.segs[q + 1]; if (!vis(a) || !vis(b)) continue;
+        var ax = sx(a), ay = sy(a), bx = sx(b), by = sy(b), dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1) : 0, d = (x - ax - t * dx) * (x - ax - t * dx) + (y - ay - t * dy) * (y - ay - t * dy);
+        if (d < bd) { bd = d; best = r; }
+      }
+    });
+    /* an edge right under the finger is taken; one that is only near gives way to a face that can be picked there */
+    var face = faceAt(x, y, ok);
+    if (best && (!face || bd < 8 * 8)) return best;
+    return face;
+  }
+  function faceAt(x, y, ok) {
+    var px = Math.floor(x * rs), py = Math.floor(y * rs), i; if (px < 0 || py < 0 || px >= bw || py >= bh) return null;
+    var id = idb[py * bw + px]; if (!id) return null;
+    if (SHELL) { for (i = 0; i < EX.regions.length; i++) { var r = EX.regions[i]; if (r.elems && ok(r) && EX.blocks[id - 1] && FR[EX.blocks[id - 1].e0] === i) return r; } return null; }
+    return id <= EX.regions.length && ok(EX.regions[id - 1]) ? EX.regions[id - 1] : null;
+  }
+  function nearNode(x, y) {
+    var best = -1, bd = 30 * 30;
+    for (var i = 0; i < nn; i++) { var d = (sx(i) - x) * (sx(i) - x) + (sy(i) - y) * (sy(i) - y); if (d < bd && vis(i)) { bd = d; best = i; } }
+    return best;
+  }
+  function tap(x, y) {
+    if (raf) drawNow();
+    if (ui.mode === 'support' || ui.mode === 'load') {
+      var sup = ui.mode === 'support', r = regionAt(x, y, function (q) { return sup ? q.sup.length > 0 : q.loads.length > 0; });
+      if (!r) { toast(sup ? 'Tap one of the named edges or faces to choose how it is held.' : 'Tap one of the named edges or faces to put a load on it.'); return; }
+      ui.sel = r.name; hideToast(); sync(); draw();
+    } else if (ui.mode === 'result' && ui.result) { ui.probe = nearNode(x, y); draw(); }
+  }
+
+  /* ---------- controls ---------- */
+  function toast(msg, kind, ms) {
+    var t = $('toastS'); if (!ui.on || !t) return; t.textContent = msg; t.className = kind || ''; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
+  }
+  function hideToast() { clearTimeout(toastTimer); var t = $('toastS'); if (t) t.hidden = true; }
+  function newLoad(r, k) {
+    var d = null; EX.def.loads.forEach(function (l) { if (l.r === r.name && l.k === k && l.v) d = l; });
+    var o = { r: r.name, k: k, v: d ? d.v : k === 'p' ? (SHELL ? 10e3 : 10e6) : k === 'f' ? 100e3 : k === 'w' ? 1e3 : k === 'h' ? SEA : 1000e3 };
+    if (k === 'f') o.d = d && d.d ? d.d.slice() : [0, 0, -1];
+    if (k === 'h') o.top = topOf(EX, r);
+    return o;
+  }
+  function setKind(k) {
+    var r = region(ui.sel); if (!r) return;
+    CFG.loads = CFG.loads.filter(function (l) { return l.r !== r.name; });
+    if (k !== 'none' && r.loads.indexOf(k) >= 0) CFG.loads.push(newLoad(r, k));
+    changed(1);
+  }
+  function sync() {
+    if (!EX) return;
+    each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
+    $('bSModes').classList.toggle('on', ui.mode === 'modes');
+    ['View', 'Support', 'Load', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
+    $('tSMesh').classList.toggle('on', S.mesh);
+    var r = region(ui.sel), h = '';
+    if (ui.mode === 'support') {
+      var ok = !!(r && r.sup.length); $('hSSup').hidden = ok; $('selSSup').hidden = !ok; $('supSBtns').hidden = !ok;
+      if (ok) {
+        var cur = CFG.sup[r.name] || 'free';
+        $('selSSup').textContent = r.name;
+        h = '<button class="chip' + (cur === 'free' ? ' on' : '') + '" data-sup="free">Free</button>';
+        r.sup.forEach(function (s) { h += '<button class="chip' + (cur === s.k ? ' on' : '') + '" data-sup="' + esc(s.k) + '">' + esc(s.label) + '</button>'; });
+        $('supSBtns').innerHTML = h;
+      }
+    }
+    if (ui.mode === 'load') {
+      var okL = !!(r && r.loads.length), l = okL ? loadOn(r.name) : null, inp = $('loadSVal');
+      $('hSLoad').hidden = okL; $('selSLoad').hidden = !okL; $('kindS').hidden = !okL; $('valSWrap').hidden = !l; $('dirsS').hidden = !(l && l.k === 'f');
+      if (okL) {
+        $('selSLoad').textContent = r.name;
+        h = '<button data-kind="none"' + (l ? '' : ' class="on"') + '>None</button>';
+        r.loads.forEach(function (k) { h += '<button data-kind="' + k + '"' + (l && l.k === k ? ' class="on"' : '') + '>' + KIND[k] + '</button>'; });
+        $('kindS').innerHTML = h;
+      }
+      if (l) {
+        $('loadSUnit').textContent = l.k === 'h' ? 'm, water level' : unitOf(l.k);
+        if (document.activeElement !== inp) showVal(l);
+        if (l.k === 'f') each('[data-ds]', function (b) { var q = b.getAttribute('data-ds'), a = +q.charAt(0), sg = q.charAt(1) === '-' ? -1 : 1; b.classList.toggle('on', Math.abs(l.d[a] - sg) < 1e-6); });
+      }
+      $('tSGrav').classList.toggle('on', !!CFG.g);
+    }
+    if (ui.result) {
+      $('resSMax').textContent = S.field === 'u' ? 'Largest movement ' + f3(ui.result.maxU * 1e3) + ' mm' : 'Largest stress ' + f3(ui.result.maxVm / 1e6) + ' MPa';
+      $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
+      each('[data-fs]', function (b) { b.classList.toggle('on', b.getAttribute('data-fs') === S.field); });
+    }
+    if (ui.modes) {
+      var md = ui.modes.list[ui.modeIx];
+      $('resSMode').textContent = 'Mode ' + (ui.modeIx + 1) + ' of ' + ui.modes.list.length + ': ' + f3(md.f) + ' Hz';
+      $('resSAmp').textContent = 'swing ×' + trim(ui.amp, 2);
+      $('bSPlay').textContent = ui.play ? 'Pause' : 'Play'; $('bSPlay').hidden = calm;
+    }
+    var b = document.querySelector('#top .brand'); if (b && ui.on) b.textContent = EX.title;
+  }
+  function showVal(l) { var v = shown(l); $('loadSVal').value = l.k !== 'h' && !l.v ? '' : String(+(+v).toPrecision(6)); }
+  function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
+  function closeSheets() { $('backdrop').hidden = true; $('modelS').hidden = true; $('detailsS').hidden = true; if (paused) { paused = false; draw(); } }
+  function countLine() {
+    var ne = EX.model.conn.length / (SHELL ? 4 : 8);
+    return grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';
+  }
+  function syncSheet() {
+    var h = '';
+    FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
+    if (window.FEMSketch3D) h += '<button class="btn" data-exs="floater">3D floater</button>';
+    $('exSList').innerHTML = h;
+    $('exSSub').textContent = EX.sub + '. ' + EX.text;
+    each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
+    $('meshSInfo').textContent = countLine() + '.';
+    h = '';
+    CFG.mats.forEach(function (m, i) { if (m.t !== undefined) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
+    var m0 = CFG.mats[0];
+    h += '<label class="field"><span>Elastic modulus E</span><input data-mat="E" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.E / 1e9).toPrecision(6)) + '"><span class="u">GPa</span></label>' +
+      '<label class="field"><span>Poisson ratio</span><input data-mat="nu" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.nu.toPrecision(4)) + '"><span class="u"></span></label>' +
+      '<label class="field"><span>Density (for Modes and weight)</span><input data-mat="rho" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.rho.toPrecision(6)) + '"><span class="u">kg/m&sup3;</span></label>';
+    $('matS').innerHTML = h;
+    $('bSReset').disabled = sameAsStart();
+  }
+  function syncInfo() { $('meshSInfo').textContent = countLine() + '.'; $('bSReset').disabled = sameAsStart(); }
+  function setMat(key, val, box) {
+    var v = parseFloat(val), ok = false, m0 = CFG.mats[0], cur, msg = 'That value is outside what this model can use.';
+    if (key.charAt(0) === 't') {
+      var m = CFG.mats[+key.slice(1)], top = tMax(EX) * 1e3; cur = m ? +(m.t * 1e3).toPrecision(6) : '';
+      if (m && isFinite(v) && v >= 0.1 && v <= top) { m.t = v / 1e3; ok = true; } else msg = 'The thickness must be between 0.1 and ' + grp(top) + ' mm here. Thicker than that, it is a solid and not a shell.';
+    }
+    else if (key === 'E') { cur = +(m0.E / 1e9).toPrecision(6); if (isFinite(v) && v >= 0.001 && v <= 10000) { CFG.mats.forEach(function (q) { q.E = v * 1e9; }); ok = true; } }
+    else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { CFG.mats.forEach(function (q) { q.nu = v; }); ok = true; } }
+    else if (key === 'rho') { cur = +m0.rho.toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { q.rho = v; }); ok = true; } }
+    if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
+    var was = ui.mode === 'result' && !!ui.result;
+    changed(2); syncInfo(); if (was) solve();
+  }
+  function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
+  var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
+    '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
+  function details() {
+    var r = ui.result, h = '', c = r.checks || [];
+    warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
+    h += '<p>Largest movement</p><div class="big">' + f3(r.maxU * 1e3) + ' mm</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + f3(r.maxVm / 1e6) + ' MPa</div><p>at ' + where(r.maxVmAt) + (SHELL ? ', the worse of the two faces of the plate' : '') + '. Tap a point of the picture to read its values.</p>';
+    h += '<h3>Check against theory</h3>';
+    if (c.length) {
+      h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
+      c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
+      h += '</table><p>' + esc(EX.text) + '</p>';
+    } else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
+    h += '<h3>Loads and supports in balance</h3><table><tr><th>Direction</th><th>Load kN</th><th>Carried by supports kN</th></tr>';
+    for (var i = 0; i < 3; i++) h += '<tr><td>' + AX[i] + '</td><td>' + f3(r.load[i] / 1e3) + '</td><td>' + f3(-r.react[i] / 1e3) + '</td></tr>';
+    h += '</table>';
+    if (CFG.loads.some(function (l) { return l.k === 'q' && l.v; })) {   // a torque has no net force, so its balance is shown as moments
+      var X = EX.model.X, ML = [0, 0, 0], MR = [0, 0, 0], n, a, b2;
+      for (n = 0; n < nn; n++) for (a = 0; a < 3; a++) {
+        var j = (a + 1) % 3, k2 = (a + 2) % 3, o = n * ND;
+        ML[a] += X[3 * n + j] * r.F[o + k2] - X[3 * n + k2] * r.F[o + j] + (SHELL ? r.F[o + 3 + a] : 0);
+        MR[a] += X[3 * n + j] * r.R[o + k2] - X[3 * n + k2] * r.R[o + j] + (SHELL ? r.R[o + 3 + a] : 0);
+      }
+      h += '<table><tr><th>About</th><th>Moment of the loads kN·m</th><th>Carried by supports kN·m</th></tr>';
+      for (b2 = 0; b2 < 3; b2++) h += '<tr><td>' + AX[b2] + '</td><td>' + f3(ML[b2] / 1e3) + '</td><td>' + f3(-MR[b2] / 1e3) + '</td></tr>';
+      h += '</table><p>Moments are taken about the origin of the axes.</p>';
+    }
+    if (CFG.g) h += '<p>Own weight is a load here: density × thickness or volume × 9.81 m/s².</p>';
+    h += '<h3>The calculation</h3><p>' + countLine() + ', solved in ' + grp(r.ms) + ' ms on this device. ' + (SHELL ? 'Each node moves three ways and turns three ways. The element bends, shears and stretches (MITC4 with extra in-plane shapes).' : 'Each node moves three ways. The element has extra bending shapes inside, so one layer of bricks can bend without locking.') + '</p>';
+    $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + LIMITS;
+  }
+  function modeDetails() {
+    var m = ui.modes, h = '', refs = m.refs;
+    h += '<p>' + (m.list.length) + ' vibration modes with the supports as they are set. The loads play no part.' + (m.nRigid ? ' ' + m.nRigid + (m.nRigid === 1 ? ' more way to move without bending was left out' : ' more ways to move without bending were left out') + ', because the model is not fully held.' : '') + (EX.regions.some(function (q) { return CFG.sup[q.name] === 'sym'; }) ? ' A side held as a symmetry plane lets through only the modes that mirror across it, so the whole structure has more modes than this list.' : '') + (m.converged ? '' : ' The last modes had not fully settled when the work limit was reached, so treat them as rough.') + '</p>';
+    h += '<table><tr><th>Mode</th><th>Frequency Hz</th>' + (refs ? '<th>Theory Hz</th><th>Diff.</th>' : '') + '<th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
+    m.list.forEach(function (q, i) {
+      var d = refs && refs[i] ? (q.f - refs[i]) / refs[i] : 0;
+      h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mode="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td>' + (refs ? '<td>' + (refs[i] ? f3(refs[i]) : '') + '</td><td>' + (refs[i] ? (d >= 0 ? '+' : '&minus;') + Math.abs(d * 100).toFixed(1) + '%' : '') + '</td>' : '') + '<td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mgen / m.mass) + ' %</td></tr>';
+    });
+    h += '</table><p><b>Peak</b> is the largest movement of the mode shape once it is scaled to unit modal mass (&phi;&#7488;M&phi; = 1), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p><p>Tap a row to see that mode. Total mass ' + grp(m.mass) + ' kg, from the density and the ' + (SHELL ? 'thickness' : 'volume') + '. The modes are dry: water in or around the structure is not counted, and it would lower the frequencies.</p>';
+    if (m.list.length < 20) h += '<button class="btn" id="bSMore">Work out 20 modes</button>';
+    $('detSTitle').textContent = 'Vibration modes'; $('detSBody').innerHTML = h + LIMITS;
+  }
+
+  var ICON = {
+    view: '<svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
+    support: '<svg viewBox="0 0 24 24"><path d="M12 5l6 10H6z"/><path d="M4 19h16"/></svg>',
+    load: '<svg viewBox="0 0 24 24"><path d="M12 3v14"/><path d="m6 12 6 6 6-6"/><path d="M5 21h14"/></svg>',
+    modes: '<svg viewBox="0 0 24 24"><path d="M2 12c2.5-8 5-8 7.5 0s5 8 7.5 0 3.5-5 5-3"/></svg>',
+    solve: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
+    fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
+    menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
+  };
+  function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
+  function mount() {
+    var app = $('app'), top = $('top');
+    stage = $('stage');
+    add(top, '<button id="bSBack" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
+      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="Examples and values">' + ICON.menu + '</button>', $('bUndo'));
+    add(stage, '<canvas id="cvS" role="img" aria-label="3D view of the example. Drag to turn, two fingers to move and zoom, tap a named edge or face to pick it."></canvas><canvas id="ovS" aria-hidden="true"></canvas>', $('toast'));
+    add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
+    var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
+    add(app, '<section id="optsS">' +
+      '<div id="oSView" class="orow"><span class="hint">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="oSSupport" class="orow" hidden><span class="hint" id="hSSup">Tap a named edge or face to choose how it is held.</span><span class="resmax" id="selSSup" hidden></span><div class="btnsS" id="supSBtns" hidden></div></div>' +
+      '<div id="oSLoad" class="orow" hidden><span class="hint" id="hSLoad">Tap a named edge or face to put a load on it.</span><span class="resmax" id="selSLoad" hidden></span><div class="seg" id="kindS" hidden></div>' +
+      '<label class="val" id="valSWrap" hidden><input id="loadSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadSUnit"></span></label>' +
+      '<div class="dirs" id="dirsS" hidden>' + dirs + '</div><button id="tSGrav" class="chip">Own weight</button></div>' +
+      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><div class="seg"><button data-fs="s">Stress</button><button data-fs="u">Movement</button></div>' +
+      '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
+      '<button id="bSReplay" class="chip">Replay</button><button id="bSDetails" class="chip">Details</button></div>' +
+      '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
+      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button></div>' +
+      '</section><nav id="toolsS">' +
+      '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button>' +
+      '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
+    add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
+      '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
+      '<h3>Examples</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
+      '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
+      '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li>' +
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by stress or by movement. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
+      '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
+      LIMITS + '</div>' +
+      '<div id="detailsS" class="sheet" hidden><div class="head"><h2 id="detSTitle">Results</h2><button class="btn" data-xs>Done</button></div><div id="detSBody"></div></div>');
+    var exRow = document.querySelector('#menu .btnrow');
+    if (exRow) {
+      var h = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
+      FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(exRow.parentNode, h + '</div>', exRow.nextSibling);
+    }
+    var m3 = $('model3'), row3 = m3 && m3.querySelector('.btnrow');
+    if (row3) add(m3, '<h3>More in 3D</h3><div class="btnrow"><button class="btn" data-exo="">Plates, shells and solids</button></div>', row3.nextSibling);
+    cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
+  }
+  function pickExample(id) {
+    if (id === 'floater') { close(); if (window.FEMSketch3D) window.FEMSketch3D.open(); return; }
+    if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
+    cancelJob();
+    S.id = id; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
+    remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
+  }
+  function setLevel(lv) {
+    if (lv === S.level) return;
+    var was = ui.mode === 'result' && !!ui.result;
+    cancelJob();
+    S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
+    remodel(); save(); sync(); syncSheet(); drawNow();
+    if (was) solve();
+  }
+  function on(id, ev, fn) { $(id).addEventListener(ev, fn); }
+  function bind() {
+    cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
+    cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
+    on('bSBack', 'click', close);
+    each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); open(b.getAttribute('data-exo') || undefined); }); });
+    on('bSFit', 'click', function () { homeView(); fitView(); draw(); saveSoon(); });
+    on('bSMenu', 'click', function () { syncSheet(); openSheet('modelS'); });
+    on('bSExamples', 'click', function () { syncSheet(); openSheet('modelS'); });
+    $('backdrop').addEventListener('click', closeSheets);
+    each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
+    each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
+    on('bSSolve', 'click', solve);
+    on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
+    on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
+    on('supSBtns', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-sup]') : null, r = region(ui.sel); if (!b || !r) return;
+      var k = b.getAttribute('data-sup'); if (k === 'free') delete CFG.sup[r.name]; else if (FEMSX.supportOf(r, k)) CFG.sup[r.name] = k;
+      changed(2);
+    });
+    on('kindS', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-kind]') : null; if (b) { blurVal(); setKind(b.getAttribute('data-kind')); } });
+    var inp = $('loadSVal');
+    inp.addEventListener('input', function () {
+      var l = loadOn(ui.sel), v = parseFloat(inp.value); if (!l) return;
+      if (l.k === 'h') { if (!isFinite(v)) return; if (Math.abs(v) > HMAX) { v = v < 0 ? -HMAX : HMAX; toast('The water level is kept within ' + grp(HMAX) + ' m.', 'warn'); } l.top = v; }
+      else { if (isFinite(v) && v > VMAX) { v = VMAX; toast('The largest value this box takes is ' + grp(VMAX) + ' ' + unitOf(l.k) + '.', 'warn'); } l.v = isFinite(v) && v > 0 ? v * factor(l.k) : 0; }
+      changed(1);
+    });
+    /* when the typing is over the box shows what the model took */
+    inp.addEventListener('change', function () { var l = loadOn(ui.sel); if (l) showVal(l); });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') inp.blur(); });
+    each('[data-ds]', function (b) { b.addEventListener('click', function () {
+      var l = loadOn(ui.sel); if (!l || l.k !== 'f') return;
+      var q = b.getAttribute('data-ds'), d = [0, 0, 0]; d[+q.charAt(0)] = q.charAt(1) === '-' ? -1 : 1; l.d = d; changed(1);
+    }); });
+    on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });
+    each('[data-fs]', function (b) { b.addEventListener('click', function () { S.field = b.getAttribute('data-fs'); setField(false); save(); sync(); draw(); }); });
+    on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
+    on('bSScaleUp', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
+    on('bSReplay', 'click', replay);
+    on('bSDetails', 'click', function () { if (ui.result) { details(); openSheet('detailsS'); } });
+    function stepMode(d) { var n = ui.modes.list.length; ui.modeIx = (ui.modeIx + n + d) % n; setModeShape(); sync(); draw(); }
+    on('bSModePrev', 'click', function () { if (ui.modes) stepMode(-1); });
+    on('bSModeNext', 'click', function () { if (ui.modes) stepMode(1); });
+    on('bSAmpDown', 'click', function () { ui.amp = AMPS[Math.max(0, AMPS.indexOf(ui.amp) - 1)]; sync(); draw(); });
+    on('bSAmpUp', 'click', function () { ui.amp = AMPS[Math.min(AMPS.length - 1, AMPS.indexOf(ui.amp) + 1)]; sync(); draw(); });
+    on('bSPlay', 'click', function () { ui.play = !ui.play; if (ui.play) animT0 = clock() - 425; sync(); draw(); });
+    on('bSModeList', 'click', function () { if (ui.modes) { modeDetails(); openSheet('detailsS'); } });
+    on('detSBody', 'click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-mode]') : null;
+      if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
+      if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
+    });
+    on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
+    each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
+    on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
+    on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
+    on('bSReset', 'click', function () {
+      var was = ui.mode === 'result' && !!ui.result;
+      S.cfg[S.id] = null; CFG = S.cfg[S.id] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (was) solve(); else toast('The starting set-up is back.');
+    });
+    window.addEventListener('resize', resize);
+    if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(stage);
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)'), f = function () { palette(); draw(); };
+      if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);
+    }
+  }
+  function resize() {
+    if (!ui.on) return;
+    var r = stage.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (w < 2 || h < 2) return;
+    try { var cs = window.getComputedStyle($('optsS')); insL = Math.max(0, (parseFloat(cs.paddingLeft) || 10) - 10); insR = Math.max(0, (parseFloat(cs.paddingRight) || 10) - 10); } catch (e) { insL = insR = 0; }
+    var dpr = window.devicePixelRatio || 1, d = clamp(Math.sqrt(MAXPIX / (w * h)), 0.75, clamp(dpr, 1, 2)), o = clamp(dpr, 1, 3);
+    if (w === cw && h === ch && d === rs && o === os && img) return;
+    /* a turned phone or a new window size fits the model again, unless the view was zoomed or moved by hand */
+    var refit = !cam.fitted || (cam.auto && (Math.abs(w - cw) > 40 || Math.abs(h - ch) > 80));
+    if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
+    cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
+    cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
+    img = rctx.createImageData(bw, bh); zb = new Float32Array(bw * bh); idb = new Int16Array(bw * bh); em = new Uint8Array(bw * bh);
+    if (refit) fitView();
+    drawNow();   // a canvas is wiped when its size changes, so draw at once
+  }
+  function open(id) {
+    if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
+    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; EX = null; camSaved = false; }
+    if (ui.on) return;
+    if (!EX) { ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.mode = 'view'; remodel(); if (!camSaved) homeView(); camSaved = true; cam.fitted = false; }
+    ui.on = true; $('app').classList.add('m3s');
+    var b = document.querySelector('#top .brand'); if (b) brand0 = b.textContent;
+    S.open = true; save(); sync(); resize(); draw();
+    resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
+  }
+  function close() {
+    if (!ui.on) return;
+    cancelJob(); hideToast(); closeSheets();
+    ui.on = false; $('app').classList.remove('m3s');
+    var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
+    S.open = false; save();
+    try { if (hashId() && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }
+    try { window.dispatchEvent(new Event('resize')); } catch (e2) { /* the 2D app sizes itself on the next resize */ }
+    try { if (window.FEMSketch && window.FEMSketch.resume) window.FEMSketch.resume(); } catch (e3) { /* a playing 2D mode starts again on its next tap */ }
+  }
+  /* a link that names an example keeps naming the one that is shown */
+  function setHash(id) { try { if (hashId() && hashId() !== id && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + '#' + id); } catch (e) { /* the link keeps its ending */ } }
+  /* a link that ends in #plate, #tank and so on opens that example */
+  function hashId() { var h = (location.hash || '').replace(/^#/, '').toLowerCase(); return FEMSX.LIST.some(function (x) { return x.id === h; }) ? h : ''; }
+  function init() {
+    palette(); load(); mount(); bind();
+    try { calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { calm = false; }
+    var h = hashId(), floater = window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on;
+    if (h) open(h); else if (S.open && !floater) open(); else if (S.open) { S.open = false; save(); }
+    window.addEventListener('hashchange', function () { var q = hashId(); if (q && (!ui.on || q !== S.id)) open(q); });
+  }
+  try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
+  catch (err) { if (window.console) console.error(err); }
+  window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
+    example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
+    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; } };
 })();
 
 </script>

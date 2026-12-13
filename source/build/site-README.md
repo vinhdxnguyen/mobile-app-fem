@@ -1,6 +1,6 @@
 # FEM Sketch
 
-A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one. Press Modes to see the natural frequencies and watch each vibration mode. A ready-made 3D model of a floating wind turbine platform can be turned, loaded and solved in the same way.
+A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one. Press Modes to see the natural frequencies and watch each vibration mode. A ready-made 3D model of a floating wind turbine platform can be turned, loaded and solved in the same way. Eight 3D examples of plates, shells and solids can be opened from the menu.
 
 It is one web page with no server behind it. Sketches are kept on the device that drew them and are sent nowhere.
 
@@ -63,6 +63,17 @@ The model is four columns, three pontoons and three struts, each a line of beam 
 At the start the hull is empty inside, and the 50 mm wall stands for plates and stiffeners together. Stiffeners that you add count in the area and the bending stiffness of a member as if spread evenly round its wall, but not in its twisting or shear stiffness. Bulkheads add mass only. The inside is drawn as a sketch. **Example stiffeners and bulkheads** fills in a made-up layout: a 30 mm wall, 24 stiffeners of 200 cm² and 4 bulkheads of 24 mm in every column and pontoon. It was chosen so that the mass comes close to the published hull steel mass of 3,914 t. It is not the real layout of the floater, and its members bend about a sixth more easily and twist about 40% more easily than with the plain 50 mm wall. Switch on **Section** to look at it.
 
 It shows how the hull works as a frame: which members carry a load, how the forces split between pontoons and struts, and how much the whole hull bends. It cannot show plate stresses, the local work of stiffeners and bulkheads, joint details, buckling of plates, wave loads, ballast or motions in waves, and the tilt on the water springs is rough.
+
+## Plates, shells and solids
+
+Eight more 3D examples are in the menu under **Plates, shells and solids (3D)**, and in the floater's menu under **More in 3D**, as **Plates, shells and solids**. Each also opens from a link ending in `#plate`, `#panel`, `#roof`, `#tank`, `#box`, `#beam`, `#hole` or `#pipe`.
+
+- **Plates and shells:** a square plate, a stiffened panel, a barrel roof under its own weight, a water tank, and a box girder.
+- **Solids:** a solid cantilever, a plate with a hole pulled along its length, and a thick pipe with pressure inside.
+
+Turn and zoom them as the floater. **Support** and **Load** work on named edges and faces: tap one, then choose how it is held or type the size of the load. The menu (**Examples and values**) sets the thickness and the material. **Solve** shows the deformed shape colored by movement or by stress (von Mises), and **Details** compares the result with the textbook answer where one exists. **Modes** shows 10 vibration modes, or 20 after **Work out 20 modes** in its list, with the same color bar peak and modal mass as in 2D and the floater.
+
+The plates and shells use a flat four-node element that bends, shears and stretches (MITC4). The solids use an eight-node brick with extra bending shapes, so one layer of bricks can bend. The meshes are coarse so that a phone can solve them in JavaScript. All eight agree with textbook answers to within about 1 to 3%. The results are linear and elastic: no buckling, yielding, large sag or fatigue. Stresses are smoothed from the element centres, so a sharp peak at a corner or a built-in edge is rounded off. The section plane is in the floater only for now.
 
 ## What the 2D model assumes
 

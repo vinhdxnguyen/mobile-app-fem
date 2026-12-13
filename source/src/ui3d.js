@@ -994,6 +994,7 @@
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
   function open() {
+    if (window.FEMSketchS && window.FEMSketchS.ui.on) window.FEMSketchS.close();
     if (ui.on) return;
     ui.on = true; $('app').classList.add('m3d');
     var b = document.querySelector('#top .brand'); if (b) { brand0 = b.textContent; b.textContent = '3D floater'; }

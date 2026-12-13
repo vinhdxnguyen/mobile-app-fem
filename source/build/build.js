@@ -5,18 +5,19 @@ const here = path.join(__dirname, '..', 'src');
 const src = fs.existsSync(path.join(here, 'template.html')) ? here : '/home/user/fem/src';   // the folder beside this one, as in the repository
 const out = path.join(__dirname, 'dist');
 const rd = (f) => fs.readFileSync(path.join(src, f), 'utf8');
-const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css'), core = rd('core.js'), ui = rd('ui.js');
-const js3 = rd('core3d.js') + '\n' + rd('ui3d.js');   // the ready-made 3D floater
+const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css'), core = rd('core.js'), ui = rd('ui.js');
+const js3 = rd('core3d.js') + '\n' + rd('ui3d.js');
+const jsS = rd('core3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js');   // plates, shells and solids   // the ready-made 3D floater
 function build(headExtra, pre) {
   // function replacements so that "$" sequences in the sources are left alone
   return tpl.replace('<!--HEAD_EXTRA-->', () => headExtra)
     .replace('/*CSS*/', () => css)
     // the floater code goes in a script element of its own, so a fault in one part cannot stop the other from loading
-    .replace('/*JS*/', () => pre + core + '\n' + ui + '\n</script>\n<script>\n' + js3);
+    .replace('/*JS*/', () => pre + core + '\n' + ui + '\n</script>\n<script>\n' + js3 + '\n</script>\n<script>\n' + jsS);
 }
 fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
 const single = build('', '');
-if (/<\/script/i.test(core + ui + js3)) throw new Error('script close tag inside the sources');
+if (/<\/script/i.test(core + ui + js3 + jsS)) throw new Error('script close tag inside the sources');
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.

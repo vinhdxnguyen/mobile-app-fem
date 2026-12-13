@@ -1,6 +1,6 @@
 # FEM Sketch
 
-A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one. Press Modes to see the natural frequencies and watch each vibration mode. A ready-made 3D model of a floating wind turbine platform can be turned, loaded and solved in the same way.
+A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one. Press Modes to see the natural frequencies and watch each vibration mode. A ready-made 3D model of a floating wind turbine platform can be turned, loaded and solved in the same way. Eight 3D examples of plates, shells and solids can be opened from the menu.
 
 It is one web page with no server behind it. Sketches are kept on the device that drew them and are sent nowhere.
 
@@ -47,6 +47,17 @@ At the start the hull is empty inside, and the 50 mm wall stands for plates and 
 
 It shows how the hull works as a frame: which members carry a load, how the forces split between pontoons and struts, and how much the whole hull bends. It cannot show plate stresses, the local work of stiffeners and bulkheads, joint details, buckling of plates, wave loads, ballast or motions in waves, and the tilt on the water springs is rough.
 
+## Plates, shells and solids
+
+Eight more 3D examples are in the menu under **Plates, shells and solids (3D)**, and in the floater's menu under **More in 3D**, as **Plates, shells and solids**. Each also opens from a link ending in `#plate`, `#panel`, `#roof`, `#tank`, `#box`, `#beam`, `#hole` or `#pipe`.
+
+- **Plates and shells:** a square plate, a stiffened panel, a barrel roof under its own weight, a water tank, and a box girder.
+- **Solids:** a solid cantilever, a plate with a hole pulled along its length, and a thick pipe with pressure inside.
+
+Turn and zoom them as the floater. **Support** and **Load** work on named edges and faces: tap one, then choose how it is held or type the size of the load. The menu (**Examples and values**) sets the thickness and the material. **Solve** shows the deformed shape colored by movement or by stress (von Mises), and **Details** compares the result with the textbook answer where one exists. **Modes** shows 10 vibration modes, or 20 after **Work out 20 modes** in its list, with the same color bar peak and modal mass as in 2D and the floater.
+
+The plates and shells use a flat four-node element that bends, shears and stretches (MITC4). The solids use an eight-node brick with extra bending shapes, so one layer of bricks can bend. The meshes are coarse so that a phone can solve them in JavaScript. All eight agree with textbook answers to within about 1 to 3%. The results are linear and elastic: no buckling, yielding, large sag or fatigue. Stresses are smoothed from the element centres, so a sharp peak at a corner or a built-in edge is rounded off. The section plane is in the floater only for now.
+
 ## What the 2D model assumes
 
 - Every line, arc and circle is a beam that can stretch and bend (a 2D frame). Curves are made of short straight pieces. Pieces are joined rigidly wherever they touch or cross.
@@ -63,6 +74,6 @@ It is a sketching and learning tool. Check anything that matters with your usual
 - `index.html`: the whole app.
 - `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
 - `source/src/`: the code the app is built from.
-- `source/build/`: the build script and the automated tests. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), and its screen in `test-ui3d.js`.
+- `source/build/`: the build script and the automated tests. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`.
 
 The six files of the app stay together at the top level of the repository, because GitHub Pages serves the site from there. A change pushed to the `main` branch is published again by GitHub, which can take a few minutes. A phone that has saved the app loads the new version the next time it is opened with a connection.

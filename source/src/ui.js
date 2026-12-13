@@ -764,7 +764,7 @@
     if (!raf || modeLoop) return;
     var last = null;
     modeLoop = raf(function tick(t) {
-      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)m3d(\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet or the 3D screen covers it
+      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)m3[ds](\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet or the 3D screen covers it
       if (last !== null) ui.phase += Math.max(0, Math.min(0.1, (t - last) / 1000)) * 2 * PI / MODE_BEAT;
       last = t; draw();
       modeLoop = raf(tick);

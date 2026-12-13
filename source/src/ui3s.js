@@ -1,0 +1,994 @@
+/* FEM Sketch: ready-made plates, shells and solids, on a screen of their own beside the 2D sketch and the 3D floater.
+   Needs FEMS (core3s.js) and FEMSX (models3s.js). Turn it, tap a named edge or face to hold it or load it, Solve, Modes. */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || typeof FEMS === 'undefined' || typeof FEMSX === 'undefined') return;
+  var PI = Math.PI, AX = ['X', 'Y', 'Z'];
+  function $(id) { return document.getElementById(id); }
+  function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+  function trim(v, d) { return (+v.toFixed(d)).toString(); }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures, as in the floater
+  function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; if (a >= 1e4 && a < 1e15) return grp(v); return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
+  function n3(v) { var a = Math.abs(v); return a >= 1000 ? String(Math.round(v)) : a < 1e-9 ? '0' : String(+v.toPrecision(3)); }   // a typed value, as short as it can be
+  function grp(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function clock() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+  var KIND = { p: 'Pressure', f: 'Force', w: 'Dead load', h: 'Water', q: 'Torque' };
+  var SEA = 1025 * 9.81, YIELD = 355e6, VMAX = 1e6, HMAX = 1e4;   // the largest value the load box takes, in its own unit; the highest water level in m
+  var STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+  var AMPS = [0.25, 0.5, 1, 2, 4];
+  var RAMP = [[44, 123, 182], [0, 166, 202], [72, 190, 120], [245, 200, 70], [215, 25, 28]], LUT = new Uint8Array(768);
+  (function () {
+    for (var i = 0; i < 256; i++) { var x = i / 255 * (RAMP.length - 1), k = Math.min(RAMP.length - 2, Math.floor(x)), f = x - k; for (var c = 0; c < 3; c++) LUT[3 * i + c] = Math.round(RAMP[k][c] + (RAMP[k + 1][c] - RAMP[k][c]) * f); }
+  })();
+  function rampCss(t) { var i = Math.round(clamp(t, 0, 1) * 255); return 'rgb(' + LUT[3 * i] + ',' + LUT[3 * i + 1] + ',' + LUT[3 * i + 2] + ')'; }
+
+  var KEY = 'femsketch3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
+  var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
+  function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 's', open: false, az: AZ0, el: EL0, cfg: {} };
+  var ui = { on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true };
+  var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
+  var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
+  var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
+  var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
+  var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, hits = [];
+  var ghost = null, ghostKey = '', insL = 0, insR = 0;
+  var ptrs = {}, gest = null, placed = [], camSaved = false;
+
+  /* ---------- saved state ---------- */
+  function num(v, lo, hi, dflt) { v = +v; return isFinite(v) && v >= lo && v <= hi ? v : dflt; }
+  function save() { try { S.az = cam.az; S.el = cam.el; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage may be off */ } }
+  function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+  function load() {
+    try {
+      var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
+      if (FEMSX.LIST.some(function (x) { return x.id === d.id; })) S.id = d.id;
+      S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = d.field === 'u' ? 'u' : 's'; S.open = !!d.open;
+      S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
+      if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
+    } catch (e) { /* start fresh */ }
+  }
+  /* The settings of an example, from what was saved: anything that does not fit the example is dropped. */
+  function clean(ex, q) {
+    var c = FEMSX.defaults(ex); if (!q || typeof q !== 'object') return c;
+    try {
+      if (q.sup && typeof q.sup === 'object') { c.sup = {}; ex.regions.forEach(function (r) { var k = q.sup[r.name]; if (typeof k === 'string' && FEMSX.supportOf(r, k)) c.sup[r.name] = k; }); }
+      if (Array.isArray(q.loads)) {
+        c.loads = []; var seen = {};
+        q.loads.forEach(function (l) {
+          var r = l && ex.byName[l.r]; if (!r || seen[l.r] || r.loads.indexOf(l.k) < 0 || !isFinite(+l.v) || Math.abs(+l.v) > VMAX * 1e6 || (+l.v < 0 && l.k !== 'q')) return;
+          var o = { r: l.r, k: l.k, v: l.k === 'h' ? SEA : +l.v };
+          if (l.k === 'f') { var d = Array.isArray(l.d) ? l.d.map(Number) : [0, 0, -1], dl = Math.hypot(d[0], d[1], d[2]); o.d = dl > 0 && isFinite(dl) ? [d[0] / dl, d[1] / dl, d[2] / dl] : [0, 0, -1]; }
+          if (l.k === 'h') o.top = num(l.top, -HMAX, HMAX, topOf(ex, r));
+          seen[l.r] = 1; c.loads.push(o);
+        });
+      }
+      c.g = q.g ? 1 : 0;
+      if (Array.isArray(q.mats)) c.mats.forEach(function (m, i) {
+        var s = q.mats[i] || {}; m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
+      });
+    } catch (e) { return FEMSX.defaults(ex); }
+    return c;
+  }
+  /* the thickest a shell may be made here: beyond about a fifth of the span it is a solid, not a shell */
+  function tMax(ex) {
+    if (!ex.tMax) { var X = ex.model.X, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (var i = 0; i < X.length; i++) { var k = i % 3; if (X[i] < lo[k]) lo[k] = X[i]; if (X[i] > hi[k]) hi[k] = X[i]; } ex.tMax = Math.min(5, +(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 8).toPrecision(2)); }
+    return ex.tMax;
+  }
+  /* the water level a surface starts with: the example's own, or else the top of the surface */
+  function topOf(ex, r) {
+    var t; ex.def.loads.forEach(function (l) { if (l.r === r.name && l.k === 'h' && l.top !== undefined) t = l.top; });
+    if (t === undefined) { t = -Infinity; r.nodes.forEach(function (p) { t = Math.max(t, ex.model.X[3 * p + 2]); }); t = +t.toFixed(3); }
+    return t;
+  }
+  function sameAsStart() {
+    var d = FEMSX.defaults(EX);
+    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; })]); }
+    return key(d) === key(CFG);
+  }
+
+  /* ---------- the example and what is drawn of it ---------- */
+  function region(name) { return name && EX ? EX.byName[name] || null : null; }
+  function loadOn(name) { for (var i = 0; i < CFG.loads.length; i++) if (CFG.loads[i].r === name) return CFG.loads[i]; return null; }
+  function remodel() {
+    EX = FEMSX.build(S.id, S.level) || FEMSX.build((S.id = 'plate'), S.level);
+    CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
+    var m = EX.model, X = m.X, c = m.conn, i, k, e, f;
+    SHELL = EX.kind === 'shell'; ND = SHELL ? 6 : 3; nn = X.length / 3;
+    W0 = new Float32Array(X); W1 = new Float32Array(3 * nn);
+    X0 = new Float32Array(nn); Y0 = new Float32Array(nn); Z0 = new Float32Array(nn); X1 = new Float32Array(nn); Y1 = new Float32Array(nn); Z1 = new Float32Array(nn);
+    XS = X0; YS = Y0; ZS = Z0;
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (i = 0; i < nn; i++) for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], X[3 * i + k]); hi[k] = Math.max(hi[k], X[3 * i + k]); }
+    size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+    if (SHELL) {
+      nF = c.length / 4; FN = new Int32Array(c); FV = new Int32Array(4 * nF); FR = new Int16Array(nF).fill(-1); FID = new Int16Array(nF);
+      for (i = 0; i < 4 * nF; i++) FV[i] = i;
+      EX.blocks.forEach(function (b, bi) { for (var q = 0; q < b.ne; q++) FID[b.e0 + q] = bi + 1; });
+      EX.regions.forEach(function (r, ri) { if (r.elems) r.elems.forEach(function (el) { FR[el] = ri; }); });
+    } else {
+      var skin = EX.skin || FEMSX.outside(m), of = {};
+      EX.regions.forEach(function (r, ri) { if (r.faces) r.faces.forEach(function (q) { of[q[0] * 6 + q[1]] = ri; }); });
+      nF = skin.length; FN = new Int32Array(4 * nF); FV = new Int32Array(4 * nF); FR = new Int16Array(nF); FID = new Int16Array(nF);
+      for (i = 0; i < nF; i++) {
+        e = skin[i][0]; f = skin[i][1]; var fc = FEMS.FACE[f], n = [0, 0, 0, 0], cx = [0, 0, 0], fx = [0, 0, 0];
+        for (k = 0; k < 4; k++) n[k] = c[8 * e + fc[k]];
+        for (k = 0; k < 8; k++) { var p = c[8 * e + k]; cx[0] += X[3 * p] / 8; cx[1] += X[3 * p + 1] / 8; cx[2] += X[3 * p + 2] / 8; }
+        for (k = 0; k < 4; k++) { fx[0] += X[3 * n[k]] / 4; fx[1] += X[3 * n[k] + 1] / 4; fx[2] += X[3 * n[k] + 2] / 4; }
+        var ux = X[3 * n[2]] - X[3 * n[0]], uy = X[3 * n[2] + 1] - X[3 * n[0] + 1], uz = X[3 * n[2] + 2] - X[3 * n[0] + 2], vx = X[3 * n[3]] - X[3 * n[1]], vy = X[3 * n[3] + 1] - X[3 * n[1] + 1], vz = X[3 * n[3] + 2] - X[3 * n[1] + 2];
+        var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, out = nx * (fx[0] - cx[0]) + ny * (fx[1] - cx[1]) + nz * (fx[2] - cx[2]) >= 0;
+        for (k = 0; k < 4; k++) { var s = out ? k : 3 - k; FN[4 * i + k] = n[s]; FV[4 * i + k] = 8 * e + fc[s]; }
+        if (!out) { nx = -nx; ny = -ny; nz = -nz; }
+        FR[i] = of[e * 6 + f] === undefined ? -1 : of[e * 6 + f];
+        /* an outline is drawn where this number changes: a named face, or else the side of the body the face looks to */
+        var ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+        FID[i] = FR[i] >= 0 ? FR[i] + 1 : 100 + (ax >= ay && ax >= az ? (nx > 0 ? 0 : 1) : ay >= az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5));
+      }
+    }
+    FT = new Float32Array(4 * nF);
+    RF = EX.regions.map(function () { return []; });
+    for (i = 0; i < nF; i++) if (FR[i] >= 0) RF[FR[i]].push(i);
+    var seen = {}, list = [];
+    for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (!seen[key]) { seen[key] = 1; list.push(a, b); } }
+    EL = new Int32Array(list);
+    refreshLoads();
+  }
+  /* The nodal forces of each load by itself, for the arrows. */
+  function refreshLoads() {
+    LV = [];
+    CFG.loads.forEach(function (l) {
+      var r = EX.byName[l.r]; if (!r || !l.v) return;
+      var q = { l: l, r: r, F: null, mag: null, top: 0 };
+      if (l.k !== 'q') {
+        q.F = FEMSX.conditions(EX, { sup: {}, loads: [l], g: 0, mats: CFG.mats }).F; q.mag = new Float32Array(nn);
+        for (var i = 0; i < nn; i++) { q.mag[i] = Math.hypot(q.F[i * ND], q.F[i * ND + 1], q.F[i * ND + 2]); if (q.mag[i] > q.top) q.top = q.mag[i]; }
+      }
+      LV.push(q);
+    });
+  }
+  function unknowns() { var bc = FEMSX.conditions(EX, CFG), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
+  /* 1 a load changed, 2 a support or a value of the model changed: the result goes, and with 2 the vibration modes too */
+  /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
+  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; hideToast(); }
+  function changed(what) {
+    ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
+    if (what !== 1) ui.modes = null;
+    if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = 'view';
+    if (ui.mode === 'modes') setModeShape();
+    refreshLoads(); save(); sync(); draw();
+  }
+
+  /* ---------- camera ---------- */
+  function basis() {
+    var ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+    return { r: [-sa, ca, 0], u: [-se * ca, -se * sa, ce], d: [ce * ca, ce * sa, se] };
+  }
+  function fitView() {
+    if (!cw || !nn) return;
+    var B = basis(), x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, i;
+    for (i = 0; i < nn; i++) {
+      var x = W0[3 * i] * B.r[0] + W0[3 * i + 1] * B.r[1], y = W0[3 * i] * B.u[0] + W0[3 * i + 1] * B.u[1] + W0[3 * i + 2] * B.u[2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    var mx = Math.min(64, 0.17 * cw), my = Math.min(96, 0.3 * ch);   // room for the labels, less of it on a small or a wide and low screen
+    cam.s = Math.max(1e-6, Math.min((cw - mx) / Math.max(1e-9, x1 - x0), (ch - my) / Math.max(1e-9, y1 - y0)));
+    cam.ox = cw / 2 - cam.s * (x0 + x1) / 2; cam.oy = ch / 2 + cam.s * (y0 + y1) / 2; cam.fitted = true; cam.auto = true;
+  }
+  function zoomAt(x, y, k) {
+    var base = Math.min(cw, ch) / size, s = clamp(cam.s * k, base * 0.15, base * 60); k = s / cam.s; cam.s = s; cam.auto = false;
+    cam.ox = x - (x - cam.ox) * k; cam.oy = y - (y - cam.oy) * k;
+  }
+  function project(W, B, X, Y, Z) {
+    var s = cam.s * rs, ox = cam.ox * rs, oy = cam.oy * rs, r = B.r, u = B.u, d = B.d;
+    for (var i = 0, j = 0; i < nn; i++, j += 3) {
+      var x = W[j], y = W[j + 1], z = W[j + 2];
+      X[i] = ox + s * (x * r[0] + y * r[1]); Y[i] = oy - s * (x * u[0] + y * u[1] + z * u[2]); Z[i] = x * d[0] + y * d[1] + z * d[2];
+    }
+  }
+
+  /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
+  function palette() {
+    var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113] }
+      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38] };
+  }
+  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, id, useT, shade) {
+    var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (!(area > 1e-9 || area < -1e-9)) return;
+    var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
+    var miny = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxy = Math.min(bh - 1, Math.ceil(Math.max(ay, by, cy)));
+    if (minx > maxx || miny > maxy) return;
+    if (minx < rx0) rx0 = minx; if (maxx > rx1) rx1 = maxx; if (miny < ry0) ry0 = miny; if (maxy > ry1) ry1 = maxy;
+    var inv = 1 / area, d0 = -(cy - by) * inv, d1 = -(ay - cy) * inv, d2 = -d0 - d1, data = img.data, px = minx + 0.5, E = -1e-5;
+    for (var y = miny; y <= maxy; y++) {
+      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1, o = y * bw + minx;
+      for (var x = minx; x <= maxx; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
+        if (w0 < E || w1 < E || w2 < E) continue;
+        var z = w0 * az + w1 * bz + w2 * cz;
+        if (z <= zb[o]) continue;
+        zb[o] = z; idb[o] = id;
+        var q = o << 2;
+        if (useT) { var t = w0 * at + w1 * bt + w2 * ct, k = 3 * (t <= 0 ? 0 : t >= 1 ? 255 : (t * 255) | 0); data[q] = LUT[k] * shade; data[q + 1] = LUT[k + 1] * shade; data[q + 2] = LUT[k + 2] * shade; }
+        else { data[q] = r; data[q + 1] = g; data[q + 2] = b; }
+        data[q + 3] = 255;
+      }
+    }
+  }
+  /* the colour of each named face in the plain picture: picked, held, loaded, or offered for a tap */
+  function tints() {
+    var out = [pal.dry], pick = ui.mode === 'support' || ui.mode === 'load';
+    function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+    EX.regions.forEach(function (r) {
+      var c = pal.dry;
+      if (r.type === 'face') {
+        var l = loadOn(r.name), offered = pick && (ui.mode === 'support' ? r.sup.length : r.loads.length);
+        if (CFG.sup[r.name]) c = mix(c, pal.sup3, 0.42);
+        if (l && l.v) c = mix(c, pal.load3, 0.26);
+        if (offered) c = mix(c, pal.acc3, 0.12);
+        if (pick && ui.sel === r.name) c = mix(pal.dry, pal.acc3, 0.5);
+      }
+      out.push(c);
+    });
+    return out;
+  }
+  /* style: 0 plain, 1 ghost of the original shape, 2 coloured by the result */
+  function raster(W, X, Y, Z, B, style) {
+    var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
+    var RC = style === 0 ? tints() : null, i;
+    for (i = 0; i < nF; i++) {
+      var o = 4 * i, a = FN[o], b = FN[o + 1], c = FN[o + 2], e = FN[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
+      var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
+      var face = nx * d[0] + ny * d[1] + nz * d[2], back = face <= 0;
+      if (back) { if (!SHELL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides
+      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : style === 0 ? RC[FR[i] + 1] : pal.dry;
+      if (style === 1) sh = 0.86 + 0.14 * sh; else if (style === 2) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;   // result colours are shaded only lightly, so they still match the scale
+      var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh, id = FID[i], t = style === 2;
+      tri(X[a], Y[a], Z[a], FT[o], X[b], Y[b], Z[b], FT[o + 1], X[c], Y[c], Z[c], FT[o + 2], r, g, bl, id, t, sh);
+      tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh);
+    }
+  }
+  /* the element edges, kept only where they lie on what is in front */
+  function meshLines(X, Y, Z) {
+    for (var q = 0; q < EL.length; q += 2) {
+      var a = EL[q], b = EL[q + 1], x0 = X[a], y0 = Y[a], dx = X[b] - x0, dy = Y[b] - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+      if (n < 1) n = 1; if (n > 6000) continue;
+      var sx1 = dx / n, sy1 = dy / n, sz1 = (Z[b] - Z[a]) / n, z0 = Z[a];
+      for (var i = 0; i <= n; i++) {
+        var x = (x0 + sx1 * i) | 0, y = (y0 + sy1 * i) | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) continue;
+        var o = y * bw + x; if (idb[o] && z0 + sz1 * i >= zb[o] - zeps) em[o] |= 1;
+      }
+    }
+  }
+  function outline() {
+    var x, y, o, id, xa = Math.max(1, rx0), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(1, ry0), yb = Math.min(bh - 1, ry1 + 1);
+    if (xa > xb || ya > yb) return;
+    for (y = ya; y <= yb; y++) {
+      o = y * bw + xa;
+      for (x = xa; x <= xb; x++, o++) { id = idb[o]; if (id !== idb[o - 1]) em[id ? o : o - 1] |= 2; if (id !== idb[o - bw]) em[id ? o : o - bw] |= 2; }
+    }
+  }
+  /* darken the marked pixels: 1 an element edge, 2 an outline */
+  function marks(kMesh, kOut) {
+    var data = img.data, x, y, o, xa = Math.max(0, rx0 - 1), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(0, ry0 - 1), yb = Math.min(bh - 1, ry1 + 1);
+    for (y = ya; y <= yb; y++) {
+      o = y * bw + xa;
+      for (x = xa; x <= xb; x++, o++) if (em[o]) { var k = em[o] & 2 ? kOut : kMesh, q = o << 2; em[o] = 0; data[q] *= k; data[q + 1] *= k; data[q + 2] *= k; if (data[q + 3] < 200) data[q + 3] = 200; }
+    }
+  }
+  function box0() { rx0 = bw; ry0 = bh; rx1 = -1; ry1 = -1; }
+  function showing() { return !!D && ((ui.mode === 'result' && !!ui.result) || (ui.mode === 'modes' && !!ui.modes)); }
+  function draw() { if (raf < 0) stopRaf(); if (raf || !ui.on) return; if (window.requestAnimationFrame) raf = window.requestAnimationFrame(frame); else raf = setTimeout(frame, 16); }
+  function stopRaf() { if (raf < 0) clearTimeout(-raf); else if (raf) { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); else clearTimeout(raf); } raf = 0; }
+  function drawNow() { stopRaf(); frame(clock()); }
+  function frame(now) {
+    raf = 0; if (!ui.on || !img || !EX) return;
+    now = now || clock();
+    var B = basis(), def = showing(), i, f = 1, more = false, t0 = clock();
+    if (def) {
+      if (ui.mode === 'modes') { if (!calm && ui.play) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
+      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
+    }
+    zeps = 2.5 / (cam.s * rs) + 1e-6 * size;
+    project(W0, B, X0, Y0, Z0);
+    if (def) {
+      /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
+      var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0]].join(',');
+      if (ghost && ghostKey === key && ghost.length === img.data.length) img.data.set(ghost);
+      else {
+        img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0();
+        raster(W0, X0, Y0, Z0, B, 1); outline(); marks(1, 0.8);
+        if (!ghost || ghost.length !== img.data.length) ghost = new Uint8ClampedArray(img.data.length);
+        ghost.set(img.data); ghostKey = key;
+      }
+      zb.fill(-Infinity); idb.fill(0); box0();
+      var k = f * (ui.mode === 'modes' ? size * 0.05 * ui.amp : ui.scale);
+      for (i = 0; i < 3 * nn; i++) W1[i] = W0[i] + k * D[i];
+      project(W1, B, X1, Y1, Z1);
+      raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); outline(); marks(0.8, 0.55);
+      XS = X1; YS = Y1; ZS = Z1;
+    } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
+    rctx.putImageData(img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
+    ctx.setTransform(os, 0, 0, os, 0, 0);
+    overlays(B, def);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    /* a moving picture is drawn about 30 times a second at most, which is smooth enough and keeps the phone cool */
+    if (more && !paused) { var wait = 33 - (clock() - t0); if (wait > 4 && window.requestAnimationFrame) { if (!raf) raf = -setTimeout(function () { raf = 0; draw(); }, wait - 4); } else draw(); }
+  }
+  function sx(v) { return XS[v] / rs; }
+  function sy(v) { return YS[v] / rs; }
+  /* is this node in front in the picture as it is drawn now */
+  function vis(n) { var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false; return ZS[n] >= zb[y * bw + x] - 2 * zeps; }
+  function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
+  function label(txt, x, y, col, align, plain) {
+    font(12, !plain); ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = 3.5; ctx.strokeText(txt, x, y); ctx.fillStyle = col; ctx.fillText(txt, x, y);
+  }
+  /* a name with a second line under it, kept on the screen; r makes it a place to tap */
+  function tag(a, b, x, y, col, r) {
+    font(12, true); var w = ctx.measureText(a).width; if (b) { font(12, false); w = Math.max(w, ctx.measureText(b).width); }
+    var h = b ? 30 : 16, x0, y0, j, k, free;
+    x = clamp(x, 6 + w / 2, cw - 6 - w / 2);
+    /* move it down or up by its own height until it is clear of the labels already there */
+    for (k = 0; k < 7; k++) {
+      y0 = clamp(y + (k % 2 ? 1 : -1) * ((k + 1) >> 1) * (h + 2), 12, ch - (b ? 26 : 12)); x0 = x - w / 2; free = true;
+      for (j = 0; j < placed.length; j++) { var q = placed[j]; if (x0 < q[2] && x0 + w > q[0] && y0 - 8 < q[3] && y0 - 8 + h > q[1]) { free = false; break; } }
+      if (free) break;
+    }
+    if (!free) {   // no room above or below: try beside it, which a wide and low screen has
+      for (k = 1; k < 7 && !free; k++) {
+        var xs = clamp(x + (k % 2 ? 1 : -1) * ((k + 1) >> 1) * (w * 0.6 + 14), 6 + w / 2, cw - 6 - w / 2); y0 = clamp(y, 12, ch - (b ? 26 : 12)); x0 = xs - w / 2; free = true;
+        for (j = 0; j < placed.length; j++) { var q2 = placed[j]; if (x0 < q2[2] && x0 + w > q2[0] && y0 - 8 < q2[3] && y0 - 8 + h > q2[1]) { free = false; break; } }
+        if (free) x = xs;
+      }
+      if (!free) y0 = clamp(y, 12, ch - (b ? 26 : 12));
+    }
+    y = y0; placed.push([x - w / 2, y - 8, x + w / 2, y - 8 + h]);
+    label(a, x, y, col); if (b) label(b, x, y + 14, col, 'center', true);
+    if (r) hits.push({ x0: x - w / 2 - 8, x1: x + w / 2 + 8, y0: y - 12, y1: y + (b ? 26 : 12), r: r });
+  }
+  function arrow(x0, y0, x1, y1, col, dbl, w) {
+    var dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy); if (!(l > 0.5)) return; dx /= l; dy /= l;
+    function head(x, y, sz) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx * sz - dy * sz * 0.5, y - dy * sz + dx * sz * 0.5); ctx.lineTo(x - dx * sz + dy * sz * 0.5, y - dy * sz - dx * sz * 0.5); ctx.closePath(); ctx.fill(); }
+    var hs = Math.min(9, l * 0.6);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = (w || 2.2) + 2.4; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w || 2.2; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
+    head(x1, y1, hs); if (dbl) head(x1 - dx * hs * 0.8, y1 - dy * hs * 0.8, hs);
+  }
+  /* a direction in the model as it looks on the screen: [right, down, towards the eye] */
+  function onScreen(B, v) { return [v[0] * B.r[0] + v[1] * B.r[1] + v[2] * B.r[2], -(v[0] * B.u[0] + v[1] * B.u[1] + v[2] * B.u[2]), v[0] * B.d[0] + v[1] * B.d[1] + v[2] * B.d[2]]; }
+  /* the visible node nearest the middle of what can be seen of a region, or -1 */
+  function anchor(r, ok) {
+    var nodes = r.nodes, step = Math.max(1, (nodes.length / 300) | 0), mx = 0, my = 0, c = 0, i, n, best = -1, bd = Infinity;
+    for (i = 0; i < nodes.length; i += step) { n = nodes[i]; if ((ok && !ok(n)) || !vis(n)) continue; mx += XS[n]; my += YS[n]; c++; }
+    if (!c) return -1; mx /= c; my /= c;
+    for (i = 0; i < nodes.length; i += step) { n = nodes[i]; if ((ok && !ok(n)) || !vis(n)) continue; var q = (XS[n] - mx) * (XS[n] - mx) + (YS[n] - my) * (YS[n] - my); if (q < bd) { bd = q; best = n; } }
+    return best;
+  }
+  /* where a named edge or face is in the picture: the middle of what can be seen of it. A face that is turned away or covered is given at its rim, marked as behind. */
+  function spot(r) {
+    if (!r) return null;
+    if (r.type === 'face') {
+      var list = RF[EX.regions.indexOf(r)] || [], step = Math.max(1, (list.length / 400) | 0), pts = [], mx = 0, my = 0, i, k, best = 0, bd = Infinity;
+      for (i = 0; i < list.length; i += step) {
+        var o = 4 * list[i], x = 0, y = 0, z = 0;
+        for (k = 0; k < 4; k++) { x += XS[FN[o + k]] / 4; y += YS[FN[o + k]] / 4; z += ZS[FN[o + k]] / 4; }
+        var px = x | 0, py = y | 0; if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
+        var q = py * bw + px; if (idb[q] !== FID[list[i]] || z < zb[q] - 2 * zeps) continue;
+        pts.push(x, y); mx += x; my += y;
+      }
+      if (pts.length) {
+        mx /= pts.length / 2; my /= pts.length / 2;
+        for (i = 0; i < pts.length; i += 2) { var d = (pts[i] - mx) * (pts[i] - mx) + (pts[i + 1] - my) * (pts[i + 1] - my); if (d < bd) { bd = d; best = i; } }
+        return { x: pts[best] / rs, y: pts[best + 1] / rs, behind: false };
+      }
+    }
+    var a = anchor(r); return a < 0 ? null : { x: sx(a), y: sy(a), behind: r.type === 'face' };
+  }
+  /* the part of an edge that is in front, as one path; false when none of it is */
+  function edgePath(r) {
+    var s = r.segs, any = false; ctx.beginPath();
+    for (var i = 0; i < s.length; i += 2) if (vis(s[i]) && vis(s[i + 1])) { ctx.moveTo(sx(s[i]), sy(s[i])); ctx.lineTo(sx(s[i + 1]), sy(s[i + 1])); any = true; }
+    return any;
+  }
+  function unitOf(k) { return k === 'p' ? (SHELL ? 'kPa' : 'MPa') : k === 'f' ? 'kN' : k === 'w' ? 'kPa' : k === 'h' ? 'm' : 'kN·m'; }
+  function factor(k) { return k === 'p' ? (SHELL ? 1e3 : 1e6) : k === 'h' ? 1 : 1e3; }
+  function shown(l) { return l.k === 'h' ? l.top : l.v / factor(l.k); }
+  function loadText(l) { var v = n3(Math.abs(shown(l))); return l.k === 'h' ? 'Sea water to ' + n3(l.top) + ' m' : l.k === 'w' ? v + ' kPa weight' : v + ' ' + unitOf(l.k); }
+  function supText(r) { var s = FEMSX.supportOf(r, CFG.sup[r.name]); return s ? s.label : 'Free'; }
+  function drawLoads(B) {
+    LV.forEach(function (q) {
+      var l = q.l, r = q.r, col = pal.load, i, n;
+      if (l.k === 'q') {   // a torque: a double arrow along the axis of the ring, from its middle
+        var c = [0, 0, 0]; r.nodes.forEach(function (p) { c[0] += W0[3 * p] / r.nodes.length; c[1] += W0[3 * p + 1] / r.nodes.length; c[2] += W0[3 * p + 2] / r.nodes.length; });
+        var e = [0, 0, 0]; e[r.axis || 0] = l.v < 0 ? -1 : 1; var sd = onScreen(B, e), o = onScreen(B, c), x = cam.ox + cam.s * o[0], y = cam.oy + cam.s * o[1], len = Math.hypot(sd[0], sd[1]);
+        if (len > 0.18) { arrow(x, y, x + sd[0] / len * 46, y + sd[1] / len * 46, col, true); tag(loadText(l), '', x + sd[0] / len * 56, y + sd[1] / len * 56 - 12, col); } else tag(loadText(l) + ' about ' + AX[r.axis || 0], '', x, y, col);
+        return;
+      }
+      function loaded(p) { return q.mag[p] > 1e-9 * q.top; }
+      var a = anchor(r, loaded); if (a < 0) return;
+      var picks = [a];
+      if (l.k !== 'f') {   // a spread load: a few arrows, well apart
+        var step = Math.max(1, (r.nodes.length / 300) | 0), cand = [], gap = 52 * rs;
+        for (i = 0; i < r.nodes.length; i += step) { n = r.nodes[i]; if (loaded(n) && vis(n)) cand.push(n); }
+        while (picks.length < 6) {
+          var best = -1, bd = gap * gap;
+          for (i = 0; i < cand.length; i++) { n = cand[i]; var m = Infinity; for (var j = 0; j < picks.length; j++) { var p = picks[j], dd = (XS[n] - XS[p]) * (XS[n] - XS[p]) + (YS[n] - YS[p]) * (YS[n] - YS[p]); if (dd < m) m = dd; } if (m > bd) { bd = m; best = n; } }
+          if (best < 0) break; picks.push(best);
+        }
+      }
+      var zlo = Infinity; if (l.k === 'h') r.nodes.forEach(function (p) { zlo = Math.min(zlo, W0[3 * p + 2]); });
+      picks.forEach(function (p, ix) {
+        var F = q.F, sd = onScreen(B, [F[p * ND], F[p * ND + 1], F[p * ND + 2]]), fl = Math.hypot(sd[0], sd[1], sd[2]), x = sx(p), y = sy(p), l2 = Math.hypot(sd[0], sd[1]) / fl;
+        var len = l.k === 'f' ? 46 : 28; if (l.k === 'h') len = 10 + 26 * clamp((l.top - W0[3 * p + 2]) / Math.max(1e-9, l.top - zlo), 0, 1);
+        var txt = ix === 0 && ui.mode !== 'support' ? loadText(l) : '';
+        if (l2 < 0.2) {   // towards the eye or away from it
+          ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * PI); ctx.stroke();
+          ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * PI); ctx.stroke();
+          if (sd[2] > 0) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 2 * PI); ctx.fill(); } else { ctx.beginPath(); ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4); ctx.stroke(); }
+          if (txt) tag(txt, '', x, y - 18, col);
+        } else {
+          var ux = sd[0] / fl / l2, uy = sd[1] / fl / l2;
+          arrow(x - ux * len, y - uy * len, x, y, col, false, l.k === 'f' ? 2.6 : 1.8);
+          if (txt) tag(txt, '', x - ux * (len + 10) + (ux < -0.3 ? 24 : ux > 0.3 ? -24 : 0), y - uy * (len + 12), col);
+        }
+      });
+    });
+    if (CFG.g) { arrow(18 + insL, 14, 18 + insL, 36, pal.load, false, 2); label('Own weight', 30 + insL, 25, pal.load, 'left'); }
+  }
+  function overlays(B, def) {
+    var i, pick = ui.mode === 'support' || ui.mode === 'load';
+    hits = []; placed = [];
+    if (!def) {
+      /* held edges, then the edges offered for a tap, then the picked one */
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+      EX.regions.forEach(function (r) {
+        if (r.type !== 'edge') return;
+        var held = !!CFG.sup[r.name], offered = pick && (ui.mode === 'support' ? r.sup.length : r.loads.length), sel = pick && ui.sel === r.name;
+        if (!held && !offered && !sel) return;
+        if (!edgePath(r)) return;
+        ctx.strokeStyle = pal.halo; ctx.lineWidth = sel ? 8 : 6.5; ctx.stroke();
+        if (sel) { ctx.strokeStyle = pal.accent; ctx.lineWidth = 5; ctx.stroke(); }
+        else if (held) { ctx.strokeStyle = pal.sup; ctx.lineWidth = 3.6; ctx.stroke(); }
+        else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
+      });
+      drawLoads(B);
+      if (pick) EX.regions.forEach(function (r) {
+        if (!(ui.mode === 'support' ? r.sup.length : r.loads.length)) return;
+        var p = spot(r); if (!p) return;
+        var sel = ui.sel === r.name, l = loadOn(r.name), second = ui.mode === 'support' ? supText(r) : (l && l.v ? '' : 'no load');
+        tag(r.name + (p.behind ? ' (behind)' : ''), second, p.x, p.y + (r.type === 'edge' ? 16 : 0), sel ? pal.accent : ui.mode === 'support' && CFG.sup[r.name] ? pal.sup : pal.strong, r);
+      });
+    }
+    /* a value read off with a tap */
+    if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
+      var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
+      ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
+      tag(f3(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]) * 1e3) + ' mm', f3(ui.nodeVm[p] / 1e6) + ' MPa', x, y - 30, pal.strong);
+    }
+    /* axes in the corner */
+    var cx = 30 + insL, cy = ch - 30, cols = ['#dc2626', '#16a34a', '#2563eb'];
+    for (i = 0; i < 3; i++) { var e = [0, 0, 0]; e[i] = 1; var a = onScreen(B, e); ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a[0] * 20, cy + a[1] * 20); ctx.stroke(); label(AX[i], cx + a[0] * 28, cy + a[1] * 28, cols[i]); }
+    /* colour scale */
+    if (def) {
+      var w = 124, x0 = cw - w - 12 - insR, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0), modes = ui.mode === 'modes';
+      for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
+      ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
+      label('0', x0, y0 - 9, pal.text, 'left');
+      label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : S.field === 'u' ? f3(ui.maxShown * 1e3) + ' mm' : f3(ui.maxShown / 1e6) + ' MPa', x0 + w, y0 - 9, pal.text, 'right');
+      label(modes ? 'Peak at unit modal mass' : S.field === 'u' ? 'Movement' : 'Stress (von Mises)', x0 + w, y0 - 25, pal.text, 'right', true);
+    }
+  }
+
+  /* ---------- solving and results ---------- */
+  function nice(v) { for (var i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] <= v) return STEPS[i]; return STEPS[0]; }
+  function setField(rescale) {
+    var r = ui.result; if (!r) return;
+    var U = r.U, i, k, mx = r.maxU, top = r.maxVm;
+    D = new Float32Array(3 * nn);
+    for (i = 0; i < nn; i++) { D[3 * i] = U[i * ND]; D[3 * i + 1] = U[i * ND + 1]; D[3 * i + 2] = U[i * ND + 2]; }
+    if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
+    for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
+    if (S.field === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = mx > 0 ? Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]) / mx : 0; } ui.maxShown = mx; }
+    else { for (i = 0; i < 4 * nF; i++) FT[i] = top > 0 ? r.vm[FV[i]] / top : 0; ui.maxShown = top; }
+    if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
+  }
+  function replay() { ui.anim = 0; animT0 = clock(); draw(); }
+  function warnings() {
+    var r = ui.result, w = [];
+    if (!r) return w;
+    if (r.maxU > 0.05 * size) w.push('The movement is large for the size of the structure, so this small-movement calculation is no longer accurate.');
+    else if (EX.flat && r.maxU > CFG.mats[0].t) w.push('The plate sags more than its own thickness. A real plate then also carries the load by stretching, so its true movement and bending stress are smaller than shown.');
+    if (r.maxVm > YIELD && CFG.mats[0].E > 150e9 && CFG.mats[0].E < 260e9) w.push('The largest stress is above 355 MPa, the yield stress of common structural steel. Steel would have yielded there, and this elastic result is not valid beyond that point.');
+    return w;
+  }
+  function blurVal() { var a = document.activeElement; if (a && (a.id === 'loadSVal')) a.blur(); }
+  function solveNow() {
+    var r;
+    try { r = FEMSX.run(EX, CFG); }
+    catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
+    if (!r.ok) {
+      var water = r.error === 'noload' && CFG.loads.some(function (l) { return l.k === 'h' && l.v; });
+      toast(water ? 'The water level is at or below the lowest point of that surface, so the water presses on nothing. Raise the level.' : r.msg, 'warn', 6000); return false;
+    }
+    ui.result = r; ui.probe = -1;
+    setField(true); ui.mode = 'result'; sync(); resizeSoon(); replay();
+    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else hideToast();
+    return true;
+  }
+  function solve() {
+    blurVal(); if (busy && busyKind === 'solve') return;
+    cancelJob();   // Solve pressed while the vibration modes are being worked out: the modes give way
+    busy = true; busyKind = 'solve'; var my = ++jobNo; toast('Solving ' + grp(unknowns()) + ' unknowns...', '', 20000);
+    setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(); }, 30);
+  }
+  function resizeSoon() { if (window.requestAnimationFrame) window.requestAnimationFrame(resize); else resize(); }
+  function setMode(m) {
+    if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
+    if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
+    ui.mode = m; if (m !== 'support' && m !== 'load') ui.sel = null; else if (ui.sel) { var r = region(ui.sel); if (!r || !(m === 'support' ? r.sup.length : r.loads.length)) ui.sel = null; }
+    sync(); draw(); resizeSoon();
+  }
+  function modesDone(r, from) {
+    var list = r.modes.filter(function (q) { return !q.rigid; });
+    if (!list.length) { toast('No vibration mode was found.', 'warn'); return false; }
+    ui.modes = { list: list, mass: r.mass, nRigid: r.modes.length - list.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
+    /* show them at once, unless the user has gone on to something else in the meantime */
+    if (ui.on && (from === undefined || (ui.mode === from && $('backdrop').hidden))) { hideToast(); setMode('modes'); }
+    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
+    return true;
+  }
+  /* how many modes to ask for: a body that is not held at all has six that are no vibration */
+  function askFor(want) { return (want || ui.want) + (Object.keys(CFG.sup).length || EX.hold.length ? 0 : 6); }
+  function modesNow(want) {
+    var r;
+    try { r = FEMSX.runModes(EX, CFG, askFor(want)); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
+    if (!r.ok) { toast(r.msg, 'warn', 6000); return false; }
+    return modesDone(r);
+  }
+  /* the same in short steps, so the screen stays alive and says how far it is */
+  function runModes(want) {
+    blurVal(); if (busy) return;
+    if (want) ui.want = want;
+    busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode;
+    toast('Working out the vibration modes...', '', 120000);
+    function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
+    function step() {
+      if (my !== jobNo) return;
+      var done;
+      try {
+        if (!job) { job = FEMSX.modesSteps(EX, CFG, askFor()); if (!job.ok) { fail(job.msg); return; } }
+        done = job.round();
+        if (done === 'illcond') { fail(FEMS.MSG.illcond); return; }
+        if (!done) { toast('Working out the vibration modes... round ' + job.st.it, '', 120000); setTimeout(step, 0); return; }
+        var r = job.end(); busy = false; busyKind = ''; modesDone(r, from);
+      } catch (err) { if (window.console) console.error(err); fail('The calculation stopped on an unexpected error.'); }
+    }
+    setTimeout(step, 30);
+  }
+  function setModeShape() {
+    var md = ui.modes.list[ui.modeIx], sh = md.shape, i, k;
+    D = new Float32Array(3 * nn);
+    for (i = 0; i < nn; i++) { D[3 * i] = sh[i * ND]; D[3 * i + 1] = sh[i * ND + 1]; D[3 * i + 2] = sh[i * ND + 2]; }
+    for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]); }
+    animT0 = clock() - 425;   // starts at the full swing, so a paused mode shows its shape
+  }
+
+  /* ---------- touch ---------- */
+  function pos(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  function nPtr() { return Object.keys(ptrs).length; }
+  function two() { var k = Object.keys(ptrs), a = ptrs[k[0]], b = ptrs[k[1]]; return { cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])) }; }
+  function anchor2() { var t = two(); gest = { kind: 'two', cx: t.cx, cy: t.cy, d: t.d, moved: true }; }
+  function onDown(e) {
+    if (e.pointerType === 'mouse' && e.button > 2) return;
+    blurVal();
+    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
+    try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
+    var p = pos(e); ptrs[e.pointerId] = p;
+    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
+    else anchor2();
+    if (e.cancelable) e.preventDefault();
+  }
+  function onMove(e) {
+    if (!(e.pointerId in ptrs) || !gest) return;
+    var p = pos(e); ptrs[e.pointerId] = p;
+    if (gest.kind === 'wait') return;
+    if (gest.kind === 'two') {
+      if (nPtr() < 2) return;
+      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; draw(); return;
+    }
+    if (!gest.moved) { if (Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; gest.x = p[0]; gest.y = p[1]; return; }
+    var dx = p[0] - gest.x, dy = p[1] - gest.y; gest.x = p[0]; gest.y = p[1];
+    if (gest.kind === 'pan') { cam.ox += dx; cam.oy += dy; cam.auto = false; } else { cam.az -= dx * 0.009; cam.el = clamp(cam.el + dy * 0.009, -1.5, 1.5); }
+    draw();
+  }
+  function onUp(e) {
+    if (!(e.pointerId in ptrs)) return;
+    delete ptrs[e.pointerId];
+    var n = nPtr();
+    if (gest && (gest.kind === 'turn' || gest.kind === 'pan') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
+    if (n === 0) { gest = null; saveSoon(); }
+    else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
+    else anchor2();
+  }
+  function onWheel(e) { var p = pos(e), dy = +e.deltaY; if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
+  /* the named edge or face at a point of the screen, among those the test accepts: a label first, then an edge close by, then the face under the finger */
+  function regionAt(x, y, ok) {
+    var i, best = null, bd = 24 * 24;
+    for (i = hits.length - 1; i >= 0; i--) { var h = hits[i]; if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1 && ok(h.r)) return h.r; }
+    EX.regions.forEach(function (r) {
+      if (r.type !== 'edge' || !ok(r)) return;
+      for (var q = 0; q < r.segs.length; q += 2) {
+        var a = r.segs[q], b = r.segs[q + 1]; if (!vis(a) || !vis(b)) continue;
+        var ax = sx(a), ay = sy(a), bx = sx(b), by = sy(b), dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1) : 0, d = (x - ax - t * dx) * (x - ax - t * dx) + (y - ay - t * dy) * (y - ay - t * dy);
+        if (d < bd) { bd = d; best = r; }
+      }
+    });
+    /* an edge right under the finger is taken; one that is only near gives way to a face that can be picked there */
+    var face = faceAt(x, y, ok);
+    if (best && (!face || bd < 8 * 8)) return best;
+    return face;
+  }
+  function faceAt(x, y, ok) {
+    var px = Math.floor(x * rs), py = Math.floor(y * rs), i; if (px < 0 || py < 0 || px >= bw || py >= bh) return null;
+    var id = idb[py * bw + px]; if (!id) return null;
+    if (SHELL) { for (i = 0; i < EX.regions.length; i++) { var r = EX.regions[i]; if (r.elems && ok(r) && EX.blocks[id - 1] && FR[EX.blocks[id - 1].e0] === i) return r; } return null; }
+    return id <= EX.regions.length && ok(EX.regions[id - 1]) ? EX.regions[id - 1] : null;
+  }
+  function nearNode(x, y) {
+    var best = -1, bd = 30 * 30;
+    for (var i = 0; i < nn; i++) { var d = (sx(i) - x) * (sx(i) - x) + (sy(i) - y) * (sy(i) - y); if (d < bd && vis(i)) { bd = d; best = i; } }
+    return best;
+  }
+  function tap(x, y) {
+    if (raf) drawNow();
+    if (ui.mode === 'support' || ui.mode === 'load') {
+      var sup = ui.mode === 'support', r = regionAt(x, y, function (q) { return sup ? q.sup.length > 0 : q.loads.length > 0; });
+      if (!r) { toast(sup ? 'Tap one of the named edges or faces to choose how it is held.' : 'Tap one of the named edges or faces to put a load on it.'); return; }
+      ui.sel = r.name; hideToast(); sync(); draw();
+    } else if (ui.mode === 'result' && ui.result) { ui.probe = nearNode(x, y); draw(); }
+  }
+
+  /* ---------- controls ---------- */
+  function toast(msg, kind, ms) {
+    var t = $('toastS'); if (!ui.on || !t) return; t.textContent = msg; t.className = kind || ''; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
+  }
+  function hideToast() { clearTimeout(toastTimer); var t = $('toastS'); if (t) t.hidden = true; }
+  function newLoad(r, k) {
+    var d = null; EX.def.loads.forEach(function (l) { if (l.r === r.name && l.k === k && l.v) d = l; });
+    var o = { r: r.name, k: k, v: d ? d.v : k === 'p' ? (SHELL ? 10e3 : 10e6) : k === 'f' ? 100e3 : k === 'w' ? 1e3 : k === 'h' ? SEA : 1000e3 };
+    if (k === 'f') o.d = d && d.d ? d.d.slice() : [0, 0, -1];
+    if (k === 'h') o.top = topOf(EX, r);
+    return o;
+  }
+  function setKind(k) {
+    var r = region(ui.sel); if (!r) return;
+    CFG.loads = CFG.loads.filter(function (l) { return l.r !== r.name; });
+    if (k !== 'none' && r.loads.indexOf(k) >= 0) CFG.loads.push(newLoad(r, k));
+    changed(1);
+  }
+  function sync() {
+    if (!EX) return;
+    each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
+    $('bSModes').classList.toggle('on', ui.mode === 'modes');
+    ['View', 'Support', 'Load', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
+    $('tSMesh').classList.toggle('on', S.mesh);
+    var r = region(ui.sel), h = '';
+    if (ui.mode === 'support') {
+      var ok = !!(r && r.sup.length); $('hSSup').hidden = ok; $('selSSup').hidden = !ok; $('supSBtns').hidden = !ok;
+      if (ok) {
+        var cur = CFG.sup[r.name] || 'free';
+        $('selSSup').textContent = r.name;
+        h = '<button class="chip' + (cur === 'free' ? ' on' : '') + '" data-sup="free">Free</button>';
+        r.sup.forEach(function (s) { h += '<button class="chip' + (cur === s.k ? ' on' : '') + '" data-sup="' + esc(s.k) + '">' + esc(s.label) + '</button>'; });
+        $('supSBtns').innerHTML = h;
+      }
+    }
+    if (ui.mode === 'load') {
+      var okL = !!(r && r.loads.length), l = okL ? loadOn(r.name) : null, inp = $('loadSVal');
+      $('hSLoad').hidden = okL; $('selSLoad').hidden = !okL; $('kindS').hidden = !okL; $('valSWrap').hidden = !l; $('dirsS').hidden = !(l && l.k === 'f');
+      if (okL) {
+        $('selSLoad').textContent = r.name;
+        h = '<button data-kind="none"' + (l ? '' : ' class="on"') + '>None</button>';
+        r.loads.forEach(function (k) { h += '<button data-kind="' + k + '"' + (l && l.k === k ? ' class="on"' : '') + '>' + KIND[k] + '</button>'; });
+        $('kindS').innerHTML = h;
+      }
+      if (l) {
+        $('loadSUnit').textContent = l.k === 'h' ? 'm, water level' : unitOf(l.k);
+        if (document.activeElement !== inp) showVal(l);
+        if (l.k === 'f') each('[data-ds]', function (b) { var q = b.getAttribute('data-ds'), a = +q.charAt(0), sg = q.charAt(1) === '-' ? -1 : 1; b.classList.toggle('on', Math.abs(l.d[a] - sg) < 1e-6); });
+      }
+      $('tSGrav').classList.toggle('on', !!CFG.g);
+    }
+    if (ui.result) {
+      $('resSMax').textContent = S.field === 'u' ? 'Largest movement ' + f3(ui.result.maxU * 1e3) + ' mm' : 'Largest stress ' + f3(ui.result.maxVm / 1e6) + ' MPa';
+      $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
+      each('[data-fs]', function (b) { b.classList.toggle('on', b.getAttribute('data-fs') === S.field); });
+    }
+    if (ui.modes) {
+      var md = ui.modes.list[ui.modeIx];
+      $('resSMode').textContent = 'Mode ' + (ui.modeIx + 1) + ' of ' + ui.modes.list.length + ': ' + f3(md.f) + ' Hz';
+      $('resSAmp').textContent = 'swing ×' + trim(ui.amp, 2);
+      $('bSPlay').textContent = ui.play ? 'Pause' : 'Play'; $('bSPlay').hidden = calm;
+    }
+    var b = document.querySelector('#top .brand'); if (b && ui.on) b.textContent = EX.title;
+  }
+  function showVal(l) { var v = shown(l); $('loadSVal').value = l.k !== 'h' && !l.v ? '' : String(+(+v).toPrecision(6)); }
+  function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
+  function closeSheets() { $('backdrop').hidden = true; $('modelS').hidden = true; $('detailsS').hidden = true; if (paused) { paused = false; draw(); } }
+  function countLine() {
+    var ne = EX.model.conn.length / (SHELL ? 4 : 8);
+    return grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';
+  }
+  function syncSheet() {
+    var h = '';
+    FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
+    if (window.FEMSketch3D) h += '<button class="btn" data-exs="floater">3D floater</button>';
+    $('exSList').innerHTML = h;
+    $('exSSub').textContent = EX.sub + '. ' + EX.text;
+    each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
+    $('meshSInfo').textContent = countLine() + '.';
+    h = '';
+    CFG.mats.forEach(function (m, i) { if (m.t !== undefined) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
+    var m0 = CFG.mats[0];
+    h += '<label class="field"><span>Elastic modulus E</span><input data-mat="E" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.E / 1e9).toPrecision(6)) + '"><span class="u">GPa</span></label>' +
+      '<label class="field"><span>Poisson ratio</span><input data-mat="nu" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.nu.toPrecision(4)) + '"><span class="u"></span></label>' +
+      '<label class="field"><span>Density (for Modes and weight)</span><input data-mat="rho" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.rho.toPrecision(6)) + '"><span class="u">kg/m&sup3;</span></label>';
+    $('matS').innerHTML = h;
+    $('bSReset').disabled = sameAsStart();
+  }
+  function syncInfo() { $('meshSInfo').textContent = countLine() + '.'; $('bSReset').disabled = sameAsStart(); }
+  function setMat(key, val, box) {
+    var v = parseFloat(val), ok = false, m0 = CFG.mats[0], cur, msg = 'That value is outside what this model can use.';
+    if (key.charAt(0) === 't') {
+      var m = CFG.mats[+key.slice(1)], top = tMax(EX) * 1e3; cur = m ? +(m.t * 1e3).toPrecision(6) : '';
+      if (m && isFinite(v) && v >= 0.1 && v <= top) { m.t = v / 1e3; ok = true; } else msg = 'The thickness must be between 0.1 and ' + grp(top) + ' mm here. Thicker than that, it is a solid and not a shell.';
+    }
+    else if (key === 'E') { cur = +(m0.E / 1e9).toPrecision(6); if (isFinite(v) && v >= 0.001 && v <= 10000) { CFG.mats.forEach(function (q) { q.E = v * 1e9; }); ok = true; } }
+    else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { CFG.mats.forEach(function (q) { q.nu = v; }); ok = true; } }
+    else if (key === 'rho') { cur = +m0.rho.toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { q.rho = v; }); ok = true; } }
+    if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
+    var was = ui.mode === 'result' && !!ui.result;
+    changed(2); syncInfo(); if (was) solve();
+  }
+  function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
+  var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
+    '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
+  function details() {
+    var r = ui.result, h = '', c = r.checks || [];
+    warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
+    h += '<p>Largest movement</p><div class="big">' + f3(r.maxU * 1e3) + ' mm</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + f3(r.maxVm / 1e6) + ' MPa</div><p>at ' + where(r.maxVmAt) + (SHELL ? ', the worse of the two faces of the plate' : '') + '. Tap a point of the picture to read its values.</p>';
+    h += '<h3>Check against theory</h3>';
+    if (c.length) {
+      h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
+      c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
+      h += '</table><p>' + esc(EX.text) + '</p>';
+    } else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
+    h += '<h3>Loads and supports in balance</h3><table><tr><th>Direction</th><th>Load kN</th><th>Carried by supports kN</th></tr>';
+    for (var i = 0; i < 3; i++) h += '<tr><td>' + AX[i] + '</td><td>' + f3(r.load[i] / 1e3) + '</td><td>' + f3(-r.react[i] / 1e3) + '</td></tr>';
+    h += '</table>';
+    if (CFG.loads.some(function (l) { return l.k === 'q' && l.v; })) {   // a torque has no net force, so its balance is shown as moments
+      var X = EX.model.X, ML = [0, 0, 0], MR = [0, 0, 0], n, a, b2;
+      for (n = 0; n < nn; n++) for (a = 0; a < 3; a++) {
+        var j = (a + 1) % 3, k2 = (a + 2) % 3, o = n * ND;
+        ML[a] += X[3 * n + j] * r.F[o + k2] - X[3 * n + k2] * r.F[o + j] + (SHELL ? r.F[o + 3 + a] : 0);
+        MR[a] += X[3 * n + j] * r.R[o + k2] - X[3 * n + k2] * r.R[o + j] + (SHELL ? r.R[o + 3 + a] : 0);
+      }
+      h += '<table><tr><th>About</th><th>Moment of the loads kN·m</th><th>Carried by supports kN·m</th></tr>';
+      for (b2 = 0; b2 < 3; b2++) h += '<tr><td>' + AX[b2] + '</td><td>' + f3(ML[b2] / 1e3) + '</td><td>' + f3(-MR[b2] / 1e3) + '</td></tr>';
+      h += '</table><p>Moments are taken about the origin of the axes.</p>';
+    }
+    if (CFG.g) h += '<p>Own weight is a load here: density × thickness or volume × 9.81 m/s².</p>';
+    h += '<h3>The calculation</h3><p>' + countLine() + ', solved in ' + grp(r.ms) + ' ms on this device. ' + (SHELL ? 'Each node moves three ways and turns three ways. The element bends, shears and stretches (MITC4 with extra in-plane shapes).' : 'Each node moves three ways. The element has extra bending shapes inside, so one layer of bricks can bend without locking.') + '</p>';
+    $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + LIMITS;
+  }
+  function modeDetails() {
+    var m = ui.modes, h = '', refs = m.refs;
+    h += '<p>' + (m.list.length) + ' vibration modes with the supports as they are set. The loads play no part.' + (m.nRigid ? ' ' + m.nRigid + (m.nRigid === 1 ? ' more way to move without bending was left out' : ' more ways to move without bending were left out') + ', because the model is not fully held.' : '') + (EX.regions.some(function (q) { return CFG.sup[q.name] === 'sym'; }) ? ' A side held as a symmetry plane lets through only the modes that mirror across it, so the whole structure has more modes than this list.' : '') + (m.converged ? '' : ' The last modes had not fully settled when the work limit was reached, so treat them as rough.') + '</p>';
+    h += '<table><tr><th>Mode</th><th>Frequency Hz</th>' + (refs ? '<th>Theory Hz</th><th>Diff.</th>' : '') + '<th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
+    m.list.forEach(function (q, i) {
+      var d = refs && refs[i] ? (q.f - refs[i]) / refs[i] : 0;
+      h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mode="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td>' + (refs ? '<td>' + (refs[i] ? f3(refs[i]) : '') + '</td><td>' + (refs[i] ? (d >= 0 ? '+' : '&minus;') + Math.abs(d * 100).toFixed(1) + '%' : '') + '</td>' : '') + '<td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mgen / m.mass) + ' %</td></tr>';
+    });
+    h += '</table><p><b>Peak</b> is the largest movement of the mode shape once it is scaled to unit modal mass (&phi;&#7488;M&phi; = 1), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p><p>Tap a row to see that mode. Total mass ' + grp(m.mass) + ' kg, from the density and the ' + (SHELL ? 'thickness' : 'volume') + '. The modes are dry: water in or around the structure is not counted, and it would lower the frequencies.</p>';
+    if (m.list.length < 20) h += '<button class="btn" id="bSMore">Work out 20 modes</button>';
+    $('detSTitle').textContent = 'Vibration modes'; $('detSBody').innerHTML = h + LIMITS;
+  }
+
+  var ICON = {
+    view: '<svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
+    support: '<svg viewBox="0 0 24 24"><path d="M12 5l6 10H6z"/><path d="M4 19h16"/></svg>',
+    load: '<svg viewBox="0 0 24 24"><path d="M12 3v14"/><path d="m6 12 6 6 6-6"/><path d="M5 21h14"/></svg>',
+    modes: '<svg viewBox="0 0 24 24"><path d="M2 12c2.5-8 5-8 7.5 0s5 8 7.5 0 3.5-5 5-3"/></svg>',
+    solve: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
+    fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
+    menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
+  };
+  function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
+  function mount() {
+    var app = $('app'), top = $('top');
+    stage = $('stage');
+    add(top, '<button id="bSBack" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
+      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="Examples and values">' + ICON.menu + '</button>', $('bUndo'));
+    add(stage, '<canvas id="cvS" role="img" aria-label="3D view of the example. Drag to turn, two fingers to move and zoom, tap a named edge or face to pick it."></canvas><canvas id="ovS" aria-hidden="true"></canvas>', $('toast'));
+    add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
+    var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
+    add(app, '<section id="optsS">' +
+      '<div id="oSView" class="orow"><span class="hint">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="oSSupport" class="orow" hidden><span class="hint" id="hSSup">Tap a named edge or face to choose how it is held.</span><span class="resmax" id="selSSup" hidden></span><div class="btnsS" id="supSBtns" hidden></div></div>' +
+      '<div id="oSLoad" class="orow" hidden><span class="hint" id="hSLoad">Tap a named edge or face to put a load on it.</span><span class="resmax" id="selSLoad" hidden></span><div class="seg" id="kindS" hidden></div>' +
+      '<label class="val" id="valSWrap" hidden><input id="loadSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadSUnit"></span></label>' +
+      '<div class="dirs" id="dirsS" hidden>' + dirs + '</div><button id="tSGrav" class="chip">Own weight</button></div>' +
+      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><div class="seg"><button data-fs="s">Stress</button><button data-fs="u">Movement</button></div>' +
+      '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
+      '<button id="bSReplay" class="chip">Replay</button><button id="bSDetails" class="chip">Details</button></div>' +
+      '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
+      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button></div>' +
+      '</section><nav id="toolsS">' +
+      '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button>' +
+      '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
+    add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
+      '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
+      '<h3>Examples</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
+      '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
+      '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li>' +
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by stress or by movement. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
+      '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
+      LIMITS + '</div>' +
+      '<div id="detailsS" class="sheet" hidden><div class="head"><h2 id="detSTitle">Results</h2><button class="btn" data-xs>Done</button></div><div id="detSBody"></div></div>');
+    var exRow = document.querySelector('#menu .btnrow');
+    if (exRow) {
+      var h = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
+      FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(exRow.parentNode, h + '</div>', exRow.nextSibling);
+    }
+    var m3 = $('model3'), row3 = m3 && m3.querySelector('.btnrow');
+    if (row3) add(m3, '<h3>More in 3D</h3><div class="btnrow"><button class="btn" data-exo="">Plates, shells and solids</button></div>', row3.nextSibling);
+    cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
+  }
+  function pickExample(id) {
+    if (id === 'floater') { close(); if (window.FEMSketch3D) window.FEMSketch3D.open(); return; }
+    if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
+    cancelJob();
+    S.id = id; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
+    remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
+  }
+  function setLevel(lv) {
+    if (lv === S.level) return;
+    var was = ui.mode === 'result' && !!ui.result;
+    cancelJob();
+    S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
+    remodel(); save(); sync(); syncSheet(); drawNow();
+    if (was) solve();
+  }
+  function on(id, ev, fn) { $(id).addEventListener(ev, fn); }
+  function bind() {
+    cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
+    cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
+    on('bSBack', 'click', close);
+    each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); open(b.getAttribute('data-exo') || undefined); }); });
+    on('bSFit', 'click', function () { homeView(); fitView(); draw(); saveSoon(); });
+    on('bSMenu', 'click', function () { syncSheet(); openSheet('modelS'); });
+    on('bSExamples', 'click', function () { syncSheet(); openSheet('modelS'); });
+    $('backdrop').addEventListener('click', closeSheets);
+    each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
+    each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
+    on('bSSolve', 'click', solve);
+    on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
+    on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
+    on('supSBtns', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-sup]') : null, r = region(ui.sel); if (!b || !r) return;
+      var k = b.getAttribute('data-sup'); if (k === 'free') delete CFG.sup[r.name]; else if (FEMSX.supportOf(r, k)) CFG.sup[r.name] = k;
+      changed(2);
+    });
+    on('kindS', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-kind]') : null; if (b) { blurVal(); setKind(b.getAttribute('data-kind')); } });
+    var inp = $('loadSVal');
+    inp.addEventListener('input', function () {
+      var l = loadOn(ui.sel), v = parseFloat(inp.value); if (!l) return;
+      if (l.k === 'h') { if (!isFinite(v)) return; if (Math.abs(v) > HMAX) { v = v < 0 ? -HMAX : HMAX; toast('The water level is kept within ' + grp(HMAX) + ' m.', 'warn'); } l.top = v; }
+      else { if (isFinite(v) && v > VMAX) { v = VMAX; toast('The largest value this box takes is ' + grp(VMAX) + ' ' + unitOf(l.k) + '.', 'warn'); } l.v = isFinite(v) && v > 0 ? v * factor(l.k) : 0; }
+      changed(1);
+    });
+    /* when the typing is over the box shows what the model took */
+    inp.addEventListener('change', function () { var l = loadOn(ui.sel); if (l) showVal(l); });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') inp.blur(); });
+    each('[data-ds]', function (b) { b.addEventListener('click', function () {
+      var l = loadOn(ui.sel); if (!l || l.k !== 'f') return;
+      var q = b.getAttribute('data-ds'), d = [0, 0, 0]; d[+q.charAt(0)] = q.charAt(1) === '-' ? -1 : 1; l.d = d; changed(1);
+    }); });
+    on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });
+    each('[data-fs]', function (b) { b.addEventListener('click', function () { S.field = b.getAttribute('data-fs'); setField(false); save(); sync(); draw(); }); });
+    on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
+    on('bSScaleUp', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
+    on('bSReplay', 'click', replay);
+    on('bSDetails', 'click', function () { if (ui.result) { details(); openSheet('detailsS'); } });
+    function stepMode(d) { var n = ui.modes.list.length; ui.modeIx = (ui.modeIx + n + d) % n; setModeShape(); sync(); draw(); }
+    on('bSModePrev', 'click', function () { if (ui.modes) stepMode(-1); });
+    on('bSModeNext', 'click', function () { if (ui.modes) stepMode(1); });
+    on('bSAmpDown', 'click', function () { ui.amp = AMPS[Math.max(0, AMPS.indexOf(ui.amp) - 1)]; sync(); draw(); });
+    on('bSAmpUp', 'click', function () { ui.amp = AMPS[Math.min(AMPS.length - 1, AMPS.indexOf(ui.amp) + 1)]; sync(); draw(); });
+    on('bSPlay', 'click', function () { ui.play = !ui.play; if (ui.play) animT0 = clock() - 425; sync(); draw(); });
+    on('bSModeList', 'click', function () { if (ui.modes) { modeDetails(); openSheet('detailsS'); } });
+    on('detSBody', 'click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-mode]') : null;
+      if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
+      if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
+    });
+    on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
+    each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
+    on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
+    on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
+    on('bSReset', 'click', function () {
+      var was = ui.mode === 'result' && !!ui.result;
+      S.cfg[S.id] = null; CFG = S.cfg[S.id] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (was) solve(); else toast('The starting set-up is back.');
+    });
+    window.addEventListener('resize', resize);
+    if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(stage);
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)'), f = function () { palette(); draw(); };
+      if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);
+    }
+  }
+  function resize() {
+    if (!ui.on) return;
+    var r = stage.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (w < 2 || h < 2) return;
+    try { var cs = window.getComputedStyle($('optsS')); insL = Math.max(0, (parseFloat(cs.paddingLeft) || 10) - 10); insR = Math.max(0, (parseFloat(cs.paddingRight) || 10) - 10); } catch (e) { insL = insR = 0; }
+    var dpr = window.devicePixelRatio || 1, d = clamp(Math.sqrt(MAXPIX / (w * h)), 0.75, clamp(dpr, 1, 2)), o = clamp(dpr, 1, 3);
+    if (w === cw && h === ch && d === rs && o === os && img) return;
+    /* a turned phone or a new window size fits the model again, unless the view was zoomed or moved by hand */
+    var refit = !cam.fitted || (cam.auto && (Math.abs(w - cw) > 40 || Math.abs(h - ch) > 80));
+    if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
+    cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
+    cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
+    img = rctx.createImageData(bw, bh); zb = new Float32Array(bw * bh); idb = new Int16Array(bw * bh); em = new Uint8Array(bw * bh);
+    if (refit) fitView();
+    drawNow();   // a canvas is wiped when its size changes, so draw at once
+  }
+  function open(id) {
+    if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
+    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; EX = null; camSaved = false; }
+    if (ui.on) return;
+    if (!EX) { ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.mode = 'view'; remodel(); if (!camSaved) homeView(); camSaved = true; cam.fitted = false; }
+    ui.on = true; $('app').classList.add('m3s');
+    var b = document.querySelector('#top .brand'); if (b) brand0 = b.textContent;
+    S.open = true; save(); sync(); resize(); draw();
+    resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
+  }
+  function close() {
+    if (!ui.on) return;
+    cancelJob(); hideToast(); closeSheets();
+    ui.on = false; $('app').classList.remove('m3s');
+    var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
+    S.open = false; save();
+    try { if (hashId() && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }
+    try { window.dispatchEvent(new Event('resize')); } catch (e2) { /* the 2D app sizes itself on the next resize */ }
+    try { if (window.FEMSketch && window.FEMSketch.resume) window.FEMSketch.resume(); } catch (e3) { /* a playing 2D mode starts again on its next tap */ }
+  }
+  /* a link that names an example keeps naming the one that is shown */
+  function setHash(id) { try { if (hashId() && hashId() !== id && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + '#' + id); } catch (e) { /* the link keeps its ending */ } }
+  /* a link that ends in #plate, #tank and so on opens that example */
+  function hashId() { var h = (location.hash || '').replace(/^#/, '').toLowerCase(); return FEMSX.LIST.some(function (x) { return x.id === h; }) ? h : ''; }
+  function init() {
+    palette(); load(); mount(); bind();
+    try { calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { calm = false; }
+    var h = hashId(), floater = window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on;
+    if (h) open(h); else if (S.open && !floater) open(); else if (S.open) { S.open = false; save(); }
+    window.addEventListener('hashchange', function () { var q = hashId(); if (q && (!ui.on || q !== S.id)) open(q); });
+  }
+  try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
+  catch (err) { if (window.console) console.error(err); }
+  window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
+    example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
+    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; } };
+})();
