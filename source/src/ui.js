@@ -756,7 +756,7 @@
     if (!raf || modeLoop) return;
     var last = null;
     modeLoop = raf(function tick(t) {
-      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden) { modeLoop = 0; return; }   // nothing to animate, or a sheet covers it
+      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)m3d(\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet or the 3D screen covers it
       if (last !== null) ui.phase += Math.max(0, Math.min(0.1, (t - last) / 1000)) * 2 * PI / MODE_BEAT;
       last = t; draw();
       modeLoop = raf(tick);
@@ -916,7 +916,7 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM };
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');
     if (ob) ob.hidden = false;

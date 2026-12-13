@@ -1,6 +1,6 @@
 # FEM Sketch
 
-A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one. Press Modes to see the natural frequencies and watch each vibration mode.
+A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one. Press Modes to see the natural frequencies and watch each vibration mode. A ready-made 3D model of a floating wind turbine platform can be turned, loaded and solved in the same way.
 
 It is one web page with no server behind it. Sketches are kept on the device that drew them and are sent nowhere.
 
@@ -31,7 +31,21 @@ Status: the saving logic was checked in an automated test, but the app has not y
 
 Undo, redo, three examples and the material settings are in the top bar and the menu.
 
-## What the model assumes
+## The 3D floater
+
+The app also holds a ready-made 3D model: a coarse beam model of the UMaine VolturnUS-S semi-submersible, the reference floater for the IEA 15 MW wind turbine. Tap **3D** in the top bar, or open the link with `#floater` at its end. **2D sketch** goes back to the sketch, which is kept as it was.
+
+- **View:** drag with one finger to turn the model. Two fingers move and zoom it. **Beam model** shows the lines and joints that the calculation uses.
+- **Support** and **Load:** pick a type, then tap a joint on the model. The supports are *Fixed (pin)*, *Clamp*, *Roller*, *Sideways hold* and *Water spring*. The loads are a force (MN), a moment (MN·m) and a line load along a member (kN/m), each along X, Y or Z, and the weight of the steel.
+- **Solve:** shows the original shape in grey and the deformed shape in colour. **Details** lists the member forces and stresses, the support reactions and how far the hull moved as a whole.
+- **Modes:** shows the lowest vibration modes of the steel hull hanging free in air, with no water around it.
+- **Cases and values:** three ready-made cases (rotor thrust while afloat, dry on keel blocks, and no supports or loads), the wall thicknesses and steel values, and a list that says which values are published and which are assumed.
+
+The model is four columns, three pontoons and three struts, each a line of beam elements with bending, shear, axial and twisting stiffness. Inside a column, the ends of the pontoons and struts are tied to the column axis by rigid links. The outer shape comes from the published definition of the floater (NREL report TP-5000-76773). That report gives no plate thicknesses, so the 50 mm hull wall and the 25 mm strut wall are assumed values, and both can be changed in the app.
+
+It shows how the hull works as a frame: which members carry a load, how the forces split between pontoons and struts, and how much the whole hull bends. It cannot show plate stresses, stiffeners, joint details, buckling of plates, wave loads, ballast or motions in waves, and the tilt on the water springs is rough.
+
+## What the 2D model assumes
 
 - Every line, arc and circle is a beam that can stretch and bend (a 2D frame). Curves are made of short straight pieces. Pieces are joined rigidly wherever they touch or cross.
 - One material and one cross-section for all members. The default is steel, E = 210 GPa, with a section like an IPE 200 (A = 28.5 cm², I = 1943 cm⁴). The menu has a few other presets and takes your own values. Density is 7850 kg/m³ for steel and is used only by Modes.
@@ -47,6 +61,6 @@ It is a sketching and learning tool. Check anything that matters with your usual
 - `index.html`: the whole app.
 - `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
 - `source/src/`: the code the app is built from.
-- `source/build/`: the build script and the automated tests. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`).
+- `source/build/`: the build script and the automated tests. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), and its screen in `test-ui3d.js`.
 
 The six files of the app stay together at the top level of the repository, because GitHub Pages serves the site from there. A change pushed to the `main` branch is published again by GitHub, which can take a few minutes. A phone that has saved the app loads the new version the next time it is opened with a connection.
