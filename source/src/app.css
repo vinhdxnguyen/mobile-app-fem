@@ -80,3 +80,5 @@ tr.cur td{color:var(--accent);font-weight:650}
 #err{position:fixed;left:8px;right:8px;top:8px;z-index:50;background:#7f1d1d;color:#fff;padding:10px 12px;border-radius:10px;font-size:13px}
 
 @media (orientation:landscape) and (max-height:500px){#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes th{padding:7px 3px;vertical-align:bottom}
+@media (max-width:400px){table.m3 th:nth-child(3),table.m3 td:nth-child(3){display:none}}

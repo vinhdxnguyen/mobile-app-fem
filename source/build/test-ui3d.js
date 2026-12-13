@@ -148,7 +148,35 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#b3ModePrev'); t.click('#b3ModePrev'); ok('F previous wraps round', t.ui().modeIx === t.ui().modes.list.length - 1);
   t.click('#b3AmpUp'); ok('F larger swing', t.ui().amp === 2 && t.text('res3Amp') === 'swing ×2');
   t.frame(); ok('F mode shape is drawn', painted(t) > 0.12);
+  // twenty modes, worked out with every strut piece cut in two; the model on screen keeps its 51 elements
+  const ML = t.ui().modes;
+  ok('F twenty modes of the free hull', ML.list.length === 20 && /Mode \d+ of 20: /.test(t.text('res3Mode')) && t.api().model().elems.length === 51, ML.list.length + ' | ' + t.text('res3Mode'));
+  ok('F the finer struts show in the second strut family: 9.13 Hz, not 9.19', Math.abs(ML.list[14].f - 9.131) < 0.005 && Math.abs(ML.list[9].f - 4.521) < 0.002, ML.list[14].f + ' ' + ML.list[9].f);
+  ok('F every mode has a peak and a modal mass below the steel mass', ML.list.every((q) => q.peak > 0 && q.mm > 0 && q.mm < ML.mass && Math.abs(q.peak * q.peak * q.mm - 1) < 1e-12), ML.list.map((q) => (100 * q.mm / ML.mass).toFixed(1)).join(' '));
+  ok('F struts-only modes carry about 1 % of the mass, hull modes far more', ML.list.every((q) => q.local ? q.mm / ML.mass < 0.02 : q.mm / ML.mass > 0.04), ML.list.map((q) => (q.local ? 's' : 'h') + (100 * q.mm / ML.mass).toFixed(1)).join(' '));
+  // the peak by another route: the modal mass of the shape on screen, summed element by element from translation alone (no turning inertia), gives the largest node movement at unit modal mass;
+  // times the surface factor that must be the peak shown. Turning inertia is a small share of a whole-hull mode, so 10 % is a wide enough margin to catch a wrong factor.
+  {
+    const F3 = t.api().FEM3, Mo = t.api().model(), q0 = ML.list[0], U = q0.shape;
+    let mmU = 0, nodeMax = 0;
+    F3.prep(Mo).forEach((p) => {
+      const rhoE = (p.sec.rho || Mo.rho) * (p.el.mk === undefined ? 1 : p.el.mk), a = p.dof.slice(0, 3).map((d) => U[d]), b = p.dof.slice(6, 9).map((d) => U[d]);
+      mmU += rhoE * p.sec.A * p.L / 3 * (a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    });
+    for (let i = 0; i < Mo.nodes.length; i++) nodeMax = Math.max(nodeMax, Math.hypot(U[6 * i], U[6 * i + 1], U[6 * i + 2]));
+    const byHand = q0.skinMax / Math.sqrt(mmU);
+    ok('F peak of the first mode agrees with a modal mass summed by hand from the shape on screen', !q0.local && Math.abs(q0.peak / byHand - 1) < 0.1 && q0.skinMax >= nodeMax * 0.999, `shown ${q0.peak.toExponential(4)}, by hand ${byHand.toExponential(4)}, surface factor ${q0.skinMax.toFixed(4)}, node max ${nodeMax.toFixed(4)}`);
+  }
+  // the color scale ends at the calculated peak of the mode on screen
+  t.api().ui.modeIx = 0; t.click('#b3ModeNext'); t.click('#b3ModePrev'); t.texts.length = 0; t.frame();
+  const pk0 = ML.list[0].peak, pkTxt = String(+pk0.toPrecision(3)) + ' /\u221akg';
+  ok('F color scale runs from 0 to the peak at unit modal mass', t.texts.includes(pkTxt) && !t.texts.includes('most') && pk0 > 5e-4 && pk0 < 5e-3, pkTxt + ' in ' + t.texts.slice(-8).join(' | '));
   t.click('#b3ModeList'); ok('F mode list', !t.hidden('details3') && /free in the air/.test(t.doc.getElementById('det3Body').textContent) && t.text('det3Title') === 'Vibration modes');
+  const rows3 = t.doc.querySelectorAll('#det3Body tr[data-mi3]');
+  ok('F twenty rows with peak and modal mass, and the list explains them', rows3.length === 20 && rows3[0].children.length === 6 && rows3[0].children[3].textContent === String(+pk0.toPrecision(3)) && / %$/.test(rows3[0].children[4].textContent) && /unit modal mass/.test(t.doc.getElementById('det3Body').textContent), rows3[0].textContent);
+  t.click(rows3[9].querySelector('td'));
+  ok('F tapping a row shows that mode', t.hidden('details3') && t.ui().modeIx === 9 && /Mode 10 of 20: 4\.52 Hz/.test(t.text('res3Mode')), t.text('res3Mode'));
+  t.click('#b3ModeList');
   t.click('#details3 [data-x3]');
   t.click('#tools3 [data-m3="view"]'); t.click('#b3Modes'); ok('F modes come back without a new run', t.ui().mode === 'modes');
   ok('F no errors', t.errors.length === 0, t.errors);
@@ -253,9 +281,9 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   // vibration modes: kept while only supports change, labelled, gone when the model changes
   t.click('#b3Modes'); await t.wait(1500);
   const md0 = t.ui().modes;
-  ok('I modes say what moves', !!md0 && md0.list[0].local === false && md0.list.filter((q) => q.local).length === 6 && t.text('res3Where') === 'whole hull', t.text('res3Where'));
+  ok('I modes say what moves', !!md0 && md0.list[0].local === false && md0.list.filter((q) => q.local).length === 12 && t.text('res3Where') === 'whole hull', t.text('res3Where'));
   t.click('#b3ModeNext'); t.click('#b3ModeNext'); ok('I the third mode is the struts on their own', t.text('res3Where') === 'struts only');
-  t.click('#b3ModeList'); ok('I the list names both kinds', /Struts only/.test(t.doc.getElementById('det3Body').textContent) && /Whole hull/.test(t.doc.getElementById('det3Body').textContent));
+  t.click('#b3ModeList'); ok('I the list names both kinds', /Struts/.test(t.doc.getElementById('det3Body').querySelectorAll('tr[data-mi3]')[2].textContent) && /Hull/.test(t.doc.getElementById('det3Body').querySelectorAll('tr[data-mi3]')[0].textContent));
   t.click('#details3 [data-x3]');
   t.click('#tools3 [data-m3="support"]'); t.click('[data-s3="pin"]'); t.tapNode('c0:0');
   ok('I a new support leaves the modes of the free hull alone', t.ui().modes === md0 && t.ui().mode === 'support');

@@ -44,7 +44,7 @@ Status: the saving logic was checked in an automated test, but the app has not y
 2. **Support:** pick a type, then tap a point on the structure. *Fixed (pin)* holds the point but lets it rotate. *Clamp* also stops rotation. *Roller* holds it vertically only, *Side roller* horizontally only.
 3. **Load:** tap a point for a point load (kN) or a moment (kN·m). Choose *Surface*, then tap a member, for a load spread evenly along it (kN/m). Tap the same member again to flip a load that acts square to it.
 4. **Solve:** shows the original shape in grey and the deformed shape in colour, the largest displacement, and the support reactions under **Details**. Tap the deformed shape to read the displacement at that point.
-5. **Modes:** shows the six lowest natural frequencies and each vibration mode moving over the original shape. The arrows step through the modes, **size** makes the movement larger or smaller, **Pause** holds it at full swing, and **All modes** lists frequency, period and angular frequency. It needs supports only if you want them: a sketch with no supports gives the modes of the structure floating free. Loads are ignored. A frequency marked ≈ could not be worked out exactly, and the app says why.
+5. **Modes:** shows up to 20 of the lowest natural frequencies (fewer for a large sketch, and the app says so) and each vibration mode moving over the original shape. The arrows step through the modes, **size** makes the movement larger or smaller, **Pause** holds it at full swing, and **All modes** lists frequency, period, peak and modal mass. The color bar runs from 0 to the peak: the largest movement of the shape once it is scaled to unit modal mass, in 1/√kg. Modal mass is 1/peak², given as a share of the total mass. It needs supports only if you want them: a sketch with no supports gives the modes of the structure floating free. Loads are ignored. A frequency marked ≈ could not be worked out exactly, and the app says why.
 
 Undo, redo, three examples and the material settings are in the top bar and the menu.
 
@@ -55,7 +55,7 @@ The app also holds a ready-made 3D model: a coarse beam model of the UMaine Volt
 - **View:** drag with one finger to turn the model. Two fingers move and zoom it. **Beam model** shows the lines and joints that the calculation uses.
 - **Support** and **Load:** pick a type, then tap a joint on the model. The supports are *Fixed (pin)*, *Clamp*, *Roller*, *Sideways hold* and *Water spring*. The loads are a force (MN), a moment (MN·m) and a line load along a member (kN/m), each along X, Y or Z, and the weight of the steel.
 - **Solve:** shows the original shape in grey and the deformed shape in colour. **Details** lists the member forces and stresses, the support reactions and how far the hull moved as a whole.
-- **Modes:** shows the lowest vibration modes of the steel hull hanging free in air, with no water around it.
+- **Modes:** shows the 20 lowest vibration modes of the steel hull hanging free in air, with no water around it. The color scale runs to the same peak value as in 2D, and the list can be tapped to pick a mode.
 - **Cases and values:** three ready-made cases (rotor thrust while afloat, dry on keel blocks, and no supports or loads), the wall thicknesses and steel values, and a list that says which values are published and which are assumed.
 
 The model is four columns, three pontoons and three struts, each a line of beam elements with bending, shear, axial and twisting stiffness. Inside a column, the ends of the pontoons and struts are tied to the column axis by rigid links. The outer shape comes from the published definition of the floater (NREL report TP-5000-76773). That report gives no plate thicknesses, so the 50 mm hull wall and the 25 mm strut wall are assumed values, and both can be changed in the app.
@@ -69,6 +69,6 @@ It shows how the hull works as a frame: which members carry a load, how the forc
 - Lengths in metres, loads in kN, kN/m and kN·m, displacements in mm.
 - Small displacements and elastic material. Shear deformation, buckling and self-weight are not included.
 - The deformed shape is drawn enlarged so it can be seen. The scale is shown and can be changed.
-- Vibration modes count only the members' own mass (density times area), spread along each member. They move in the plane of the sketch only. Slender-beam theory is used, with no shear deformation or rotary inertia, so short, deep members come out somewhat too high. A mode's drawn size is for looking at its shape and has no physical scale.
+- Vibration modes count only the members' own mass (density times area), spread along each member. They move in the plane of the sketch only. Slender-beam theory is used, with no shear deformation or rotary inertia, so short, deep members and the higher modes come out too high; the list marks such modes with * (likely more than 3 % too high) or ** (more than 20 %). A mode has no size of its own: the drawn swing is for looking at its shape, and the peak on the color bar belongs to unit modal mass and is not a deflection.
 
 It is a sketching and learning tool. Check anything that matters with your usual design software.

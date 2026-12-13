@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   if (typeof document === 'undefined' || typeof FEM3 === 'undefined') return;
-  var PI = Math.PI, KEY = 'femsketch3d.v1', GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, YIELD = 355e6;
+  var PI = Math.PI, KEY = 'femsketch3d.v1', NMODES = 20, GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, YIELD = 355e6;
   function $(id) { return document.getElementById(id); }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
@@ -77,9 +77,11 @@
   }
 
   /* ---------- the model and its drawing surface ---------- */
+  var MODE_STRUT = 2;   // for vibration modes every strut piece is cut in this many, so that the struts' second bending shapes are right to about a part in a thousand
+  function floaterOpts(nStrut) { var o = S.opts; return { tHull: o.tHull / 1000, tStrut: o.tStrut / 1000, E: o.E * 1e9, G: o.G * 1e9, rho: o.rho, struts: o.struts, rigid: o.rigid, nStrut: nStrut }; }
   function remodel() {
     var o = S.opts, i, n0 = S.supports.length + S.loads.length + S.dloads.length;
-    M = FEM3.floater({ tHull: o.tHull / 1000, tStrut: o.tStrut / 1000, E: o.E * 1e9, G: o.G * 1e9, rho: o.rho, struts: o.struts, rigid: o.rigid });
+    M = FEM3.floater(floaterOpts());
     SK = FEM3.skin(M); keyIx = Object.create(null); memIx = Object.create(null);
     M.nodes.forEach(function (n, k) { keyIx[n.key] = k; });
     M.members.forEach(function (m) { memIx[m.key] = m.id; });
@@ -313,7 +315,7 @@
       for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
       label('0', x0, y0 - 9, pal.text, 'left');
-      label(modes ? 'most' : f3(ui.maxShown * 1e3) + ' mm', x0 + w, y0 - 9, pal.text, 'right');
+      label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : f3(ui.maxShown * 1e3) + ' mm', x0 + w, y0 - 9, pal.text, 'right');   // for a mode: the largest movement of the shape at unit modal mass
     }
   }
 
@@ -384,13 +386,34 @@
     busy = true; toast('Working out the vibration modes...', '', 20000);
     setTimeout(function () {
       var r;
-      try { r = FEM3.modes({ nodes: M.nodes, elems: M.elems, secs: M.secs, E: M.E, G: M.G, rho: M.rho, supports: [] }, 16); }
+      try {
+        /* the same hull with finer struts; every node on screen is one of its nodes, and the shapes are read off at those */
+        var nS0 = 0; M.members.forEach(function (m) { if (m.type === 'strut') nS0 = m.elems.length; });
+        var Mf = nS0 ? FEM3.floater(floaterOpts(MODE_STRUT * nS0)) : M, fix = Object.create(null), from = [];
+        Mf.nodes.forEach(function (n, k) { fix[n.key] = k; });
+        M.nodes.forEach(function (n) { var m = Mf !== M && /^s(\d+):(\d+)$/.exec(n.key); from.push(fix[m ? 's' + m[1] + ':' + MODE_STRUT * m[2] : n.key]); });
+        r = FEM3.modes({ nodes: Mf.nodes, elems: Mf.elems, secs: Mf.secs, E: Mf.E, G: Mf.G, rho: Mf.rho, supports: [] }, NMODES + 6);   // the six free-body motions come first
+        var SKf = r.ok && Mf !== M ? FEM3.skin(Mf) : SK;
+        if (r.ok) r.modes.forEach(function (q) {
+          var sh = new Float64Array(6 * M.nodes.length), i, d;
+          /* the largest movement anywhere on the hull surface, taken on the finer model the mode was worked out on (the shape arrives with its largest node movement set to 1) */
+          var dm = FEM3.skinMotion(SKf, q.shape), mx = 0, nv = dm.length / 3;
+          for (i = 0; i < nv; i++) { var mv = Math.hypot(dm[3 * i], dm[3 * i + 1], dm[3 * i + 2]); if (mv > mx) mx = mv; }
+          q.skinMax = mx;
+          for (i = 0; i < M.nodes.length; i++) for (d = 0; d < 6; d++) sh[6 * i + d] = q.shape[6 * from[i] + d];
+          q.shape = sh;
+        });
+      }
       catch (err) { busy = false; if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return; }
       busy = false;
       if (!r.ok) { toast(r.msg, 'warn', 6000); return; }
-      var list = r.modes.filter(function (q) { return !q.rigid; });
+      var list = r.modes.filter(function (q) { return !q.rigid; }).slice(0, NMODES);
       if (!list.length) { toast('No vibration mode was found.', 'warn'); return; }
-      list.forEach(function (q) { q.local = strutShare(q.shape) > 0.5; });
+      list.forEach(function (q) {
+        q.local = strutShare(q.shape) > 0.5;
+        /* the largest movement anywhere on the hull surface, for the shape at unit modal mass: what the color scale runs up to */
+        q.peak = q.peak * q.skinMax; q.mm = q.peak > 0 ? 1 / (q.peak * q.peak) : 0;
+      });
       ui.modes = { list: list, mass: r.mass, size: modelSize(), nRigid: r.modes.length - list.length }; ui.modeIx = 0; ui.amp = 1;
       hideToast(); if (ui.on) setMode('modes');
     }, 30);
@@ -604,10 +627,12 @@
     h += LIMITS;
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Results';
   }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures
   function modeDetails() {
-    var h = '<p>Vibration modes of the steel hull alone, free in the air</p><table><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>What moves</th></tr>';
-    ui.modes.list.forEach(function (q, i) { h += '<tr' + (i === ui.modeIx ? ' style="font-weight:600"' : '') + '><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td><td>' + f3(1 / q.f) + '</td><td>' + (q.local ? 'Struts only' : 'Whole hull') + '</td></tr>'; });
-    h += '</table><p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms. In a mode marked Struts only, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the assumed strut wall.</p>';
+    var h = '<p>Vibration modes of the steel hull alone, free in the air. Tap a row to watch that mode.</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
+    ui.modes.list.forEach(function (q, i) { h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mi3="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td><td>' + f3(1 / q.f) + '</td><td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mm / ui.modes.mass) + ' %</td><td>' + (q.local ? 'Struts' : 'Hull') + '</td></tr>'; });
+    h += '</table><p><b>Peak</b> is the largest movement anywhere on the hull surface once the mode shape is scaled to unit modal mass (&phi;&#7488;M&phi; = 1, where M also holds the turning inertia of the members), the scaling FE programs usually report. The color scale runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the steel mass. A mode has no size of its own, so neither value is a deflection.</p>';
+    h += '<p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms; any mix of such a pair is a mode too, so the peak and modal mass of a pair can differ from another program\u2019s. In a mode marked Struts, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the assumed strut wall.</p>';
     h += '<p>Mass in the model: ' + grp(ui.modes.mass / 1000) + ' t of steel, with no ballast, tower, turbine or water moving with the hull. In the water all of those add mass, so the real frequencies are lower than these.</p>';
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Vibration modes';
   }
@@ -734,6 +759,11 @@
     $('b3AmpDown').addEventListener('click', function () { ui.amp = AMPS[Math.max(0, AMPS.indexOf(ui.amp) - 1)]; sync(); });
     $('b3AmpUp').addEventListener('click', function () { ui.amp = AMPS[Math.min(AMPS.length - 1, AMPS.indexOf(ui.amp) + 1)]; sync(); });
     $('b3ModeList').addEventListener('click', function () { if (ui.modes) { modeDetails(); openSheet('details3'); } });
+    $('det3Body').addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== this && !(el.getAttribute && el.getAttribute('data-mi3') !== null)) el = el.parentNode;
+      if (el && el !== this && ui.modes && ui.mode === 'modes') { ui.modeIx = Math.max(0, Math.min(ui.modes.list.length - 1, +el.getAttribute('data-mi3') || 0)); closeSheets(); setModeShape(); sync(); draw(); }
+    });
     each('[data-c3]', function (b) { b.addEventListener('click', function () {
       var id = b.getAttribute('data-c3');
       if (custom() && !again(b, 'Tap again to replace yours')) return;

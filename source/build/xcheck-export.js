@@ -13,7 +13,7 @@ const cases = {
 const out = {};
 Object.keys(cases).forEach((k) => {
   const m = Object.assign({ ploads: [], dloads: [], E, A, I, rho }, cases[k]);
-  const r = FEM.modes(m, 8), mesh = FEM.buildMesh(m, true);
+  const r = FEM.modes(m, 8), mesh = FEM.buildMesh(m, r.ok && r.div ? r.div : FEM.MODE_DIV);   // the mesh the app solved on
   const fix = []; mesh.nodes.forEach(() => fix.push(0, 0, 0));
   m.supports.forEach((s) => { const n = mesh.find(s.x, s.y); if (s.type === 'pin' || s.type === 'clamp') { fix[3 * n] = 1; fix[3 * n + 1] = 1; } if (s.type === 'clamp') fix[3 * n + 2] = 1; if (s.type === 'rollerY') fix[3 * n + 1] = 1; if (s.type === 'rollerX') fix[3 * n] = 1; });
   out[k] = { E, A, I, rho, nodes: mesh.nodes.map((n) => [n.x, n.y]), elems: mesh.elems.filter((e) => !e.dup).map((e) => [e.a, e.b]), fix, nrig: r.nrig, f: r.modes.map((x) => x.f), iters: r.iters, converged: r.converged };

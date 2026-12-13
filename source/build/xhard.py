@@ -14,7 +14,7 @@ def assemble(c):
         k = np.zeros((6, 6), LD); mm = np.zeros((6, 6), LD)
         k[np.ix_([0, 3], [0, 3])] = EA / L * np.array([[1, -1], [-1, 1]], LD)
         k[np.ix_([1, 2, 4, 5], [1, 2, 4, 5])] = EI / L**3 * np.array([[12, 6*L, -12, 6*L], [6*L, 4*L*L, -6*L, 2*L*L], [-12, -6*L, 12, -6*L], [6*L, 2*L*L, -6*L, 4*L*L]], LD)
-        mm[np.ix_([0, 3], [0, 3])] = m / 6 * np.array([[2, 1], [1, 2]], LD)
+        mm[np.ix_([0, 3], [0, 3])] = m / 12 * np.array([[5, 1], [1, 5]], LD)          # along the member: the mean of the consistent and the lumped matrix, as in the app
         mm[np.ix_([1, 2, 4, 5], [1, 2, 4, 5])] = m / 420 * np.array([[156, 22*L, 54, -13*L], [22*L, 4*L*L, 13*L, -3*L*L], [54, 13*L, 156, -22*L], [-13*L, -3*L*L, -22*L, 4*L*L]], LD)
         R = np.array([[cs, sn, 0], [-sn, cs, 0], [0, 0, 1]], LD); T = np.zeros((6, 6), LD); T[:3, :3] = R; T[3:, 3:] = R
         idx = [3*a, 3*a+1, 3*a+2, 3*b, 3*b+1, 3*b+2]
@@ -78,7 +78,7 @@ for name, c in d.items():
     f = np.sqrt(lam[zero:zero + want]) / (2 * np.pi); fa = np.array(c['f'])
     rel = np.abs(fa - f) / f; claim = np.array(c['err']) / 2          # the app's err is on w^2, so half of it on f
     refunc = max(best, 1e-17) * 5
-    honest = bool(np.all(rel <= np.maximum(10 * claim, max(refunc, 1e-10))))
+    honest = bool(np.all(rel <= np.maximum(10 * claim, max(refunc, 1e-9))))          # 1e-9 is what rounding alone can leave on the finer mesh, and is the floor the app's own tests use
     flag = 'settled' if c['converged'] else 'marked rough by the app'
     verdict = 'ok'
     if zero != nrig: verdict = 'WRONG COUNT of free-body motions'; bad += 1

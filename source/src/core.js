@@ -306,7 +306,7 @@ var FEM = (function () {
       for (k = 0; k < ts.length; k++) if (ts[k] > u[u.length - 1] + e && ts[k] < 1 - e) u.push(ts[k]);
       u.push(1);
       var straight = s.kind === 'line' || s.kind === 'free';
-      var hmax = fine ? G.diag / 32 : straight ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
+      var hmax = fine ? G.diag / (fine > 1 ? fine : 32) : straight ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
       for (k = 0; k < u.length - 1; k++) {
         var t0 = u[k], t1 = u[k + 1], len = (t1 - t0) * s.L;
         var nsub = isFinite(hmax) && hmax > 0 ? Math.max(1, Math.ceil(len / hmax - 1e-6)) : 1;
@@ -485,11 +485,14 @@ var FEM = (function () {
 
   function dofsOf(el, dof) { dof[0] = 3 * el.a; dof[1] = dof[0] + 1; dof[2] = dof[0] + 2; dof[3] = 3 * el.b; dof[4] = dof[3] + 1; dof[5] = dof[3] + 2; }
 
-  /* Global 6x6 consistent mass of a frame element (no rotary inertia of the section), row-major array of 36. */
+  /* Global 6x6 mass of a frame element (no rotary inertia of the section), row-major array of 36.
+     Across the member it is the consistent matrix of the cubic shape. Along the member it is the mean of the consistent and the lumped matrix:
+     that takes the leading error out of the two-node bar, so its frequencies are off by (kh)^4/480 where the consistent one is off by (kh)^2/24.
+     The price: the values no longer come down on the exact ones from above only. */
   function elemM(el, rhoA) {
     var L = el.L, c = el.c, s = el.s, m = rhoA * L, k = m / 420, ml = new Float64Array(36), T = new Float64Array(36), tmp = new Float64Array(36), out = new Float64Array(36), i, j, q, acc;
     function set(r, cc, v) { ml[r * 6 + cc] = v; ml[cc * 6 + r] = v; }
-    set(0, 0, m / 3); set(3, 3, m / 3); set(0, 3, m / 6);
+    set(0, 0, 5 * m / 12); set(3, 3, 5 * m / 12); set(0, 3, m / 12);
     set(1, 1, 156 * k); set(1, 2, 22 * L * k); set(1, 4, 54 * k); set(1, 5, -13 * L * k);
     set(2, 2, 4 * L * L * k); set(2, 4, 13 * L * k); set(2, 5, -3 * L * L * k);
     set(4, 4, 156 * k); set(4, 5, -22 * L * k); set(5, 5, 4 * L * L * k);
@@ -695,15 +698,35 @@ var FEM = (function () {
 
   /* Vibration modes: the lowest natural frequencies and their shapes.
      model: {prims, supports, E (Pa), A (m²), I (m⁴), rho (kg/m³)}; loads play no part. want = how many modes.
-     Method: consistent mass, then subspace iteration on K x = w² M x with the banded Cholesky factor.
+     Method: consistent mass for bending and the mean of consistent and lumped mass along the member, then subspace iteration on K x = w² M x with the banded Cholesky factor.
      A sketch that is not fully held also has free-body motions at 0 Hz. Those are known exactly from the geometry: they are counted (nrig),
      kept out of every vector, and K is factored with one unknown held for each of them, which changes nothing for vectors that carry none of them.
-     Each mode comes with err, an estimate of how far its w² may still be off (as a fraction); converged says all are within 1e-5. */
-  function modes(model, want) {
+     Each mode comes with err, an estimate of how far its w² may still be off (as a fraction); converged says all are within 1e-5.
+     Each mode also comes with
+       peak    the largest movement of the shape when it is scaled to unit modal mass (the integral of rho A |shape|² is 1), in 1/sqrt(kg);
+       mm      1 / peak², in kg: the modal mass of the shape when its largest movement is 1;
+       rot     the part that the turning of the cross-sections would add to that modal mass (rho I theta², left out here). Slender-beam theory
+               holds while it is small; with shear deformation, which is a few times larger again, the frequency is too high by a few times rot.
+     A large sketch gets fewer modes than were asked for (dropped says how many): the count is first cut to what the rounds allowed can settle,
+     and a mode that has still not settled at the end is left out with all above it, down to MIN_KEEP.
+     A sketch too large for that on the finer mesh is solved on the coarser one for MIN_KEEP modes (coarse is then true). */
+  var MODE_DIV = 48, MODE_DIV_COARSE = 32, MIN_KEEP = 6, NEED = 14, STEPS = [16, 12, 10, 8, 6];
+  function modes(model, want, div) {
+    if (div > 1) return modesAt(model, want, div, 0);
+    var r = modesAt(model, want, MODE_DIV, NEED);
+    if (!r.ok && r.heavy) {
+      var r2 = modesAt(model, Math.min(Math.floor(want) || MIN_KEEP, MIN_KEEP), MODE_DIV_COARSE, 0);
+      if (r2.ok) { r2.coarse = true; r2.dropped = Math.max(0, r.asked - r2.modes.length); r2.asked = r.asked; r2.why = r.why; }   // why fewer: 'size' = too much work for a phone, 'unsettled' = the values would not settle
+      return r2;
+    }
+    return r;
+  }
+  /* One mesh (pieces no longer than the sketch's size / div). need = the rounds that must be affordable, or 0 to take the count as asked. */
+  function modesAt(model, want, div, need) {
     if (!model.prims || !model.prims.length) return fail('empty');
     if (!(model.E > 0 && model.A > 0 && model.I > 0 && model.rho > 0 && isFinite(model.E * model.A * model.I * model.rho))) return fail('illcond');
     model = { prims: model.prims, supports: model.supports || [], ploads: [], dloads: [], E: model.E, A: model.A, I: model.I, rho: model.rho };   // loads play no part, not even in where the nodes go
-    var mesh = buildMesh(model, true), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, ND = 3 * N, i, j, k, a, b, it;
+    var mesh = buildMesh(model, div > 1 ? div : MODE_DIV_COARSE), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, ND = 3 * N, i, j, k, a, b, it;
     if (!elems.length) return fail('empty');
     var E = model.E, A = model.A, I = model.I, rhoA = model.rho * A;
     var H = holds(model, mesh), used = new Uint8Array(N);
@@ -713,11 +736,17 @@ var FEM = (function () {
     var S = assemble(mesh, H.fix, E, A, I, rhoA), eq = S.eq, neq = S.neq, bw = S.bw, W = bw + 1, K = S.K, M = S.M;
     if (neq - nrig < 1) return fail('nomove');
     want = Math.max(1, Math.min(Math.floor(want) || 6, neq - nrig));
-    var q = Math.min(neq - nrig, Math.max(2 * want, want + 8));
+    var asked = want;
     /* The page stands still while this runs, so the work is capped: none at all if setting up alone would take seconds,
        and otherwise as many rounds as fit in about the same time on any phone (counted in multiplications, not on a clock, so that every device gives the same answer). */
-    if (neq * W * W > 1e9 || nrig * nrig * neq > 1e9) return fail('toobig');
-    var CAP = Math.max(2, Math.min(300, Math.floor(1e9 / (q * neq * (6 * W + 4 * nrig + 3 * q)))));
+    if (neq * W * W > 1e9 || nrig * nrig * neq > 1e9) return heavy(fail('toobig'), asked, 'size');
+    function width(w) { return Math.min(neq - nrig, Math.max(2 * w, w + 8)); }
+    function rounds(w) { var qq = width(w); return Math.floor(1e9 / (qq * neq * (6 * W + 4 * nrig + 3 * qq))); }
+    if (need) {
+      for (i = 0; i < STEPS.length && rounds(want) < need; i++) if (STEPS[i] < want) want = STEPS[i];
+      if (rounds(want) < need) return heavy(fail('toobig'), asked, 'size');
+    }
+    var q = width(want), CAP = Math.max(2, Math.min(300, rounds(want)));
 
     var FM = nrig ? freeMotions(mesh, LS.loose, eq, neq, M, bw) : { R: [], MR: [], hold: [] };
     if (!FM || FM.R.length !== nrig) return fail('illcond');
@@ -792,21 +821,26 @@ var FEM = (function () {
     }
     it--;
 
+    /* modes that the rounds did not reach are left out, from the first such one up, but never below MIN_KEEP */
+    var keep = want;
+    if (!done) for (b = 0; b < want; b++) if (!atFloor[b] && !(est[b] <= TARGET)) { keep = Math.max(Math.min(want, MIN_KEEP), b); break; }
+
     /* the wanted shapes, sampled along every element and sized so the largest movement is 1 */
-    var NS = 8, dof = [0, 0, 0, 0, 0, 0], list = [], U = new Float64Array(ND), mass = 0, nEl = 0, change = 0, floorMax = 0, cut = false;
+    var NS = 8, dof = [0, 0, 0, 0, 0, 0], list = [], U = new Float64Array(ND), mass = 0, nEl = 0, change = 0, floorMax = 0, cut = false, rhoI = model.rho * I;
     for (j = 0; j < elems.length; j++) if (!elems[j].dup) { mass += rhoA * elems[j].L; nEl++; }
-    for (b = 0; b < want; b++) {
+    for (b = 0; b < keep; b++) {
       var xv = X[b], lam = mu[b], big = 0, bigAt = 0;
       for (i = 0; i < neq; i++) if (Math.abs(xv[i]) > big) { big = Math.abs(xv[i]); bigAt = i; }
-      var sgn = xv[bigAt] < 0 ? -1 : 1, shape = [], mx = 0, at = [nodes[0].x, nodes[0].y];
+      var sgn = xv[bigAt] < 0 ? -1 : 1, shape = [], mx = 0, at = [nodes[0].x, nodes[0].y], gm = 0, gr = 0;
       for (i = 0; i < ND; i++) U[i] = eq[i] >= 0 ? sgn * xv[eq[i]] : 0;
       for (j = 0; j < elems.length; j++) {
         var el = elems[j]; if (el.dup) continue; dofsOf(el, dof);
         var sm = sampleElem(el, nodes, U, dof, E, A, I, NS);
         for (k = 0; k <= NS; k++) if (sm[k][4] > mx) { mx = sm[k][4]; at = [sm[k][0], sm[k][1]]; }
         shape.push(sm);
+        var gi = shapeMass(el, U, dof); gm += rhoA * gi[0]; gr += rhoI * gi[1];
       }
-      if (!(mx > 0) || !isFinite(mx) || !isFinite(lam)) return fail('illcond');
+      if (!(mx > 0) || !isFinite(mx) || !isFinite(lam) || !(gm > 0)) return fail('illcond');
       for (j = 0; j < shape.length; j++) for (k = 0; k <= NS; k++) { shape[j][k][2] /= mx; shape[j][k][3] /= mx; shape[j][k][4] /= mx; }
       var w2 = lam > 0 ? lam : 0, om = Math.sqrt(w2);
       var err = lam > 0 ? Math.max(noise[b], isFinite(est[b]) ? est[b] : atFloor[b] ? 0 : 1) : 1;
@@ -814,18 +848,32 @@ var FEM = (function () {
         err = Math.max(10 * err, 1e-4); cut = true;
       } else if (err > floorMax) floorMax = err;
       if (err > change) change = err;
-      list.push({ f: om / (2 * PI), w: om, T: om > 0 ? 2 * PI / om : Infinity, shape: shape, at: at, err: err, rough: !(err <= ROUGH) });
+      list.push({ f: om / (2 * PI), w: om, T: om > 0 ? 2 * PI / om : Infinity, shape: shape, at: at, err: err, rough: !(err <= ROUGH), peak: mx / Math.sqrt(gm), mm: gm / (mx * mx), rot: gr / gm });
     }
-    if (!(change <= REFUSE)) return fail(floorMax <= REFUSE ? 'toobig' : 'illcond');      // more than about 1 % is open on a frequency: better no number than that one
+    if (!(change <= REFUSE)) return heavy(fail(floorMax <= REFUSE ? 'toobig' : 'illcond'), asked, 'unsettled');      // more than about 1 % is open on a frequency: better no number than that one
     return {
       ok: true, modes: list, nrig: nrig, nodes: nodes, elems: elems, diag: mesh.diag, nNodes: N, nElems: nEl, neq: neq, lost: H.lost, mass: mass,
-      iters: it, converged: change <= ROUGH, change: change, cut: cut
+      iters: it, converged: change <= ROUGH, change: change, cut: cut, asked: asked, dropped: asked - keep, why: keep < asked ? (want < asked ? 'size' : 'unsettled') : '', div: div, cap: CAP
     };
+  }
+  function heavy(r, want, why) { r.heavy = true; r.asked = want; r.why = why; return r; }
+
+  /* For one element and one set of node movements U: the integral over its length of (movement)², and of (turning of the cross-section)².
+     Across the member both come from the element's cubic shape. */
+  function shapeMass(el, U, dof) {
+    var c = el.c, s = el.s, L = el.L;
+    var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
+    var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
+    var a1 = L * r1, a2 = L * r2, dv = v1 - v2;
+    var ax = L * (u1 * u1 + u2 * u2) / 2;      // along the member the values at the nodes are the good ones, so they are summed as they stand; the straight line between them would lose (kh)²/6
+    var bd = L / 420 * (156 * (v1 * v1 + v2 * v2) + 108 * v1 * v2 + 4 * (a1 * a1 + a2 * a2) - 6 * a1 * a2 + 44 * (v1 * a1 - v2 * a2) + 26 * (v2 * a1 - v1 * a2));
+    var th = (36 * dv * dv + 6 * dv * (a1 + a2) + 4 * (a1 * a1 + a2 * a2) - 2 * a1 * a2) / (30 * L);
+    return [ax + bd, th];
   }
 
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, modes: modes, signedArea: signedArea
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;

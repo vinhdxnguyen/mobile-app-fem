@@ -13,7 +13,7 @@ for name, c in d.items():
         kb = EI / L**3 * np.array([[12, 6*L, -12, 6*L], [6*L, 4*L*L, -6*L, 2*L*L], [-12, -6*L, 12, -6*L], [6*L, 2*L*L, -6*L, 4*L*L]])
         k[np.ix_([1, 2, 4, 5], [1, 2, 4, 5])] = kb
         mm = np.zeros((6, 6))
-        mm[np.ix_([0, 3], [0, 3])] = m / 6 * np.array([[2, 1], [1, 2]])
+        mm[np.ix_([0, 3], [0, 3])] = m / 12 * np.array([[5, 1], [1, 5]])          # along the member: the mean of the consistent and the lumped matrix, as in the app
         mb = m / 420 * np.array([[156, 22*L, 54, -13*L], [22*L, 4*L*L, 13*L, -3*L*L], [54, 13*L, 156, -22*L], [-13*L, -3*L*L, -22*L, 4*L*L]])
         mm[np.ix_([1, 2, 4, 5], [1, 2, 4, 5])] = mb
         R = np.array([[cs, sn, 0], [-sn, cs, 0], [0, 0, 1]]); T = np.zeros((6, 6)); T[:3, :3] = R; T[3:, 3:] = R

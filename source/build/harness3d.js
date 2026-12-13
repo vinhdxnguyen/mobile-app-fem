@@ -4,6 +4,12 @@ const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const { createCanvas } = require('@napi-rs/canvas');
 
+// Text drawn on a canvas is kept, so that a test can read a label such as the value on the color scale.
+const texts = [];
+function logText(g) {
+  if (!g.__logged) { const ft = g.fillText; g.fillText = function (s) { texts.push(String(s)); if (texts.length > 600) texts.shift(); return ft.apply(g, arguments); }; g.__logged = true; }
+  return g;
+}
 function open(opts) {
   opts = opts || {};
   let W = opts.w || 390, H = opts.h || 560; const TOP = opts.top === undefined ? 52 : opts.top, DPR = opts.dpr || 2;
@@ -30,7 +36,7 @@ function open(opts) {
           Object.defineProperty(this, 'width', { get: () => s.width, set: (v) => { s.width = v; }, configurable: true });
           Object.defineProperty(this, 'height', { get: () => s.height, set: (v) => { s.height = v; }, configurable: true });
         }
-        return s.getContext('2d');
+        return logText(s.getContext('2d'));
       };
     }
   });
@@ -45,7 +51,7 @@ function open(opts) {
     cv3().dispatchEvent(e);
   }
   const t = {
-    win, doc, errors, W, H, api,
+    win, doc, errors, W, H, api, texts,
     resizeTo(w, h) { W = w; H = h; win.dispatchEvent(new win.Event('resize')); },   // as when the phone is turned
     S: () => api().state(), ui: () => api().ui, cam: () => api().cam,
     frame() { api().draw(Date.now()); },

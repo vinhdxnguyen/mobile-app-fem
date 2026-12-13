@@ -323,7 +323,8 @@ var FEM3 = (function () {
     return { t: t, r: w, c: c, U: Ue };
   }
 
-  /* Vibration modes by subspace iteration. Returns the lowest `want` modes, including free-body ones if the model is not held. */
+  /* Vibration modes by subspace iteration. Returns the lowest `want` modes, including free-body ones if the model is not held.
+     Each shape is sized so that its largest node movement is 1; peak is that largest movement when the shape is scaled to unit modal mass instead, in 1/sqrt(kg). */
   function modes(model, want) {
     var nodes = model.nodes, N = nodes.length, i, j, k, it;
     if (!N || !model.elems.length) return fail('empty');
@@ -373,7 +374,7 @@ var FEM3 = (function () {
       for (i = 0; i < N; i++) mx = Math.max(mx, Math.hypot(sh[6 * i], sh[6 * i + 1], sh[6 * i + 2]));
       if (mx > 0) for (i = 0; i < ND; i++) sh[i] /= mx;
       var free = lam < 1e-4 * sig;
-      out.push({ f: sqrt(Math.max(0, lam)) / (2 * PI), lam: lam, shape: sh, rigid: free });
+      out.push({ f: sqrt(Math.max(0, lam)) / (2 * PI), lam: lam, shape: sh, rigid: free, peak: mx });
     }
     return { ok: true, model: model, P: P, modes: out, mass: total, iterations: it + 1, nFree: n };
   }

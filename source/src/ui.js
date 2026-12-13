@@ -15,9 +15,10 @@
   var ptrs = new Map(), gest = null, lock = false, stroke = null, toastTimer = null;
 
   var SUPN = { pin: 'Fixed support (pin)', clamp: 'Clamp', rollerY: 'Roller', rollerX: 'Side roller' };
-  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850],
-    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700], ['Timber 100 x 200 mm', 11, 200, 6667, 420], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400]];   // name, E GPa, A cm2, I cm4, density kg/m3
-  var NMODES = 6, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
+  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850, 5], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850, 5],
+    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700, 5], ['Timber 100 x 200 mm', 11, 200, 6667, 420, 19], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400, 3]];   // name, E GPa, A cm2, I cm4, density kg/m3, E / (shear stiffness per area): only for the estimate of how far slender-beam theory is off
+  var SHEAR_K = 5;   // the same ratio for values typed in by hand: a steel I-section or tube
+  var NMODES = 20, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
   var STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
   /* ---------- small helpers ---------- */
@@ -40,6 +41,13 @@
     var dg = Math.max(1, Math.min(3, Math.floor(-Math.log10(m.err))));
     return '\u2248 ' + (m.f >= 1e-3 && m.f < 1e6 ? String(+m.f.toPrecision(dg)) : m.f.toExponential(dg - 1));
   }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures, for the peak of a mode shape
+  /* How much too high slender-beam theory puts a mode, as a fraction of its frequency. rot is the share that the turning of the cross-sections
+     would add to the modal mass; shear deformation adds about E/(kG) times as much again, taken as 5 here (a steel I-section). */
+  function shearK() { var k = SHEAR_K; PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) k = p[5]; }); return k; }
+  /* How far slender-beam theory puts a mode too high: with shear and rotary inertia, w² falls by about 1 + (1 + E/kG) * (rotary share), exact to first order for a pinned beam */
+  function tooHigh(m) { return Math.sqrt(1 + (1 + shearK()) * (m.rot || 0)) - 1; }
+  function stars(m) { var t = tooHigh(m); return t > 0.2 ? ' **' : t > 0.03 ? ' *' : ''; }
   function primLen(pr) { var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, s = 0; for (var j = 0; j < m; j++) s += FEM.dist(P[j], P[(j + 1) % n]); return s; }
   function bounds() {
     var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -553,11 +561,11 @@
       }
       ctx.stroke();
     }
-    label('Mode ' + (ui.mi + 1) + ' of ' + R.modes.length + ':  ' + fHz(md) + ' Hz', 12, 17, pal.member, 'left', 13);
+    label('Mode ' + (ui.mi + 1) + ' of ' + R.modes.length + ':  ' + fHz(md) + ' Hz' + stars(md), 12, 17, pal.member, 'left', 13);
     var lw = 96, lx = cw - lw - 12, ly = 12, gr = ctx.createLinearGradient(lx, 0, lx + lw, 0);
     for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, ramp(i / 4));
     ctx.fillStyle = gr; ctx.fillRect(lx, ly, lw, 8);
-    label('still', lx, ly + 18, pal.text, 'left'); label('moves most', lx + lw, ly + 18, pal.text, 'right');
+    label('0', lx, ly + 18, pal.text, 'left'); label(fPk(md.peak) + ' /\u221akg', lx + lw, ly + 18, pal.text, 'right');   // the shape at unit modal mass: the list explains it
   }
   function drawPending() {
     var pd = ui.pending; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -698,7 +706,7 @@
     if (ui.result) { $('resMax').textContent = 'Largest movement ' + f3(ui.result.maxDisp * 1e3) + ' mm'; $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); }
     if (ui.modes) {
       var md = ui.modes.modes[ui.mi], nm = ui.modes.modes.length;
-      $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz';
+      $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz' + stars(md);
       $('bModePrev').disabled = nm < 2; $('bModeNext').disabled = nm < 2;
       $('modeAmp').textContent = 'size ×' + trim(ui.mAmp, 2); $('bPlay').textContent = ui.play ? 'Pause' : 'Play';
     }
@@ -790,24 +798,31 @@
     var notes = [], warn = false;
     if (r.lost) { notes.push(r.lost === 1 ? '1 support is not on the structure and was left out.' : r.lost + ' supports are not on the structure and were left out.'); warn = true; }
     if (!r.converged) { notes.push(r.cut ? SLOW : ROUGH); warn = true; }
+    if (r.dropped > 0) notes.push(FEWER(r));
     if (!cfg.rhoSet) { notes.push('No density was saved with this section, so ' + trim(cfg.rho, 1) + ' kg/m\u00b3 is used. You can change it in the menu.'); cfg.rhoSet = true; save(); }
     if (r.nrig && !keep) notes.push(S.supports.length ? 'Not fully held: ' + freeText(r.nrig) + ' left out of the list.' : 'No supports, so these are the modes of the structure floating free. ' + freeText(r.nrig) + ' left out of the list.');
     if (notes.length) toast(notes.join(' '), null, null, warn ? 'warn' : '', 4000 + 2500 * notes.length);
   }
   var ROUGH = 'Rounding limits how exactly this sketch can be solved, so the frequencies marked \u2248 are rough.';
   var SLOW = 'This sketch is large or has many members that are nearly alike, so the frequencies marked \u2248 are rough.';
+  function FEWER(r) { var n = r.modes.length; return r.why === 'size' ? 'This sketch is large, so ' + (n === 1 ? 'the first mode is' : 'the first ' + n + ' modes are') + ' shown and not ' + r.asked + '.' : 'Only the first ' + n + ' of ' + r.asked + ' modes settled for this sketch, so ' + (n === 1 ? 'that one is' : 'those are') + ' shown.'; }
   function freeText(n) { return n === 1 ? '1 free-body motion at 0 Hz is' : n + ' free-body motions at 0 Hz are'; }
   function modeDetails(r) {
     var h = '<p>Lowest natural frequencies. Tap a row to watch that mode.</p>';
-    h += '<table><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>&omega; rad/s</th></tr>';
+    var star = 0;
+    h += '<table class="modes"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
     r.modes.forEach(function (m, i) {
-      h += '<tr class="pick' + (i === ui.mi ? ' cur' : '') + '" data-mi="' + i + '"><td>' + (i + 1) + '</td><td>' + fHz(m) + '</td><td>' + (m.rough ? '' : f4(m.T)) + '</td><td>' + (m.rough ? '' : f4(m.w)) + '</td></tr>';
+      var st = stars(m); if (st) star = Math.max(star, st.length - 1);
+      h += '<tr class="pick' + (i === ui.mi ? ' cur' : '') + '" data-mi="' + i + '"><td>' + (i + 1) + '</td><td>' + fHz(m) + st + '</td><td>' + (m.rough ? '' : f4(m.T)) + '</td><td>' + fPk(m.peak) + '</td><td>' + fPk(100 * m.mm / r.mass) + ' %</td></tr>';
     });
     h += '</table>';
+    h += '<p><b>Peak</b> is the largest movement of the mode shape once the shape is scaled to unit modal mass (&int;&rho;A&phi;&sup2; = 1 over all members), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p>';
+    if (star) h += '<p>* Slender-beam theory puts this mode too high, likely by more than 3 %' + (star > 1 ? ' (** by more than 20 %)' : '') + ': the shape bends over lengths that are short next to the depth of the section, where shear deformation and the turning of the cross-sections count. ' + (shearK() === SHEAR_K ? 'The estimate assumes a steel I-section or tube.' : 'The estimate uses a shear stiffness typical of the chosen section.') + ' Starred modes may also come in a different order in the real structure.</p>';
+    if (r.dropped > 0) h += '<p>' + FEWER(r) + '</p>';
     if (!r.converged) h += '<p class="warn">' + (r.cut ? SLOW : ROUGH + ' Very short pieces next to long ones, or a very thin section, cause this.') + '</p>';
     if (r.nrig) h += '<p>This sketch is not fully held, so it can also move without bending. ' + freeText(r.nrig) + ' left out of the list.</p>';
     h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, density ' + trim(r.rho, 1) + ' kg/m&sup3; for every member. Total mass ' + f4(r.mass) + ' kg.</p>';
-    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members come out somewhat too high. Four figures are shown, and the last one can be off by a unit or two.</p>';
+    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members and the higher modes come out too high. Four figures of that model are shown, and the last one can be off by a unit or two.</p>';
     $('detTitle').textContent = 'Vibration modes'; $('detBody').innerHTML = h;
   }
   function details(r) {

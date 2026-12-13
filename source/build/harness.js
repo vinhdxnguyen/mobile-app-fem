@@ -4,6 +4,12 @@ const path = require('path');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const { createCanvas } = require('@napi-rs/canvas');
 
+// Text drawn on a canvas is kept, so that a test can read a label such as the value on a color bar.
+const texts = [];
+function logText(g) {
+  if (!g.__logged) { const ft = g.fillText; g.fillText = function (s) { texts.push(String(s)); if (texts.length > 600) texts.shift(); return ft.apply(g, arguments); }; g.__logged = true; }
+  return g;
+}
 function open(opts) {
   opts = opts || {};
   const W = opts.w || 390, H = opts.h || 560, TOP = opts.top === undefined ? 52 : opts.top, DPR = opts.dpr || 2;
@@ -30,7 +36,7 @@ function open(opts) {
           Object.defineProperty(el, 'width', { get: () => surface.width, set: (v) => { surface.width = v; }, configurable: true });
           Object.defineProperty(el, 'height', { get: () => surface.height, set: (v) => { surface.height = v; }, configurable: true });
         }
-        return surface.getContext('2d');
+        return logText(surface.getContext('2d'));
       };
     }
   });
@@ -45,7 +51,7 @@ function open(opts) {
     cv.dispatchEvent(e);
   }
   const t = {
-    win, doc, errors, W, H,
+    win, doc, errors, W, H, texts,
     api, S: () => api().state(), ui: () => api().ui, view: () => api().view,
     w2s(p) { const v = api().view; return [v.ox + p[0] * v.s, v.oy - p[1] * v.s]; },
     // one finger stroke through screen points

@@ -166,6 +166,11 @@ var E = 200e9, G = 79.3e9;
   var rc = F.modes(m, 4), refc = 1.875104 * 1.875104 / (2 * PI * L * L) * Math.sqrt(E * s.Iy / (rho * s.A));
   close('cantilever first frequency', rc.modes[0].f, refc, 2e-3);
   ok('cantilever has no free-body mode', !rc.modes[0].rigid);
+  /* peak = largest node movement of the shape at unit modal mass; for a slender uniform beam the first bending mode of a cantilever and of a free beam both carry a quarter of the mass */
+  var mb = rho * s.A * L;
+  close('cantilever: modal mass from the peak is a quarter of the beam mass', 1 / (rc.modes[0].peak * rc.modes[0].peak) / mb, 0.25, 1e-2);
+  close('free beam: modal mass from the peak is a quarter of the beam mass', 1 / (r.modes[6].peak * r.modes[6].peak) / mb, 0.25, 1e-2);
+  ok('every mode reports a peak', r.modes.every(function (q) { return q.peak > 0 && isFinite(q.peak); }));
 
   var fl = F.floater({ E: 210e9, G: 80.77e9 }), t0 = Date.now();
   var rf = F.modes(fl, 14), dt = Date.now() - t0;

@@ -96,6 +96,8 @@ tr.cur td{color:var(--accent);font-weight:650}
 #err{position:fixed;left:8px;right:8px;top:8px;z-index:50;background:#7f1d1d;color:#fff;padding:10px 12px;border-radius:10px;font-size:13px}
 
 @media (orientation:landscape) and (max-height:500px){#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes th{padding:7px 3px;vertical-align:bottom}
+@media (max-width:400px){table.m3 th:nth-child(3),table.m3 td:nth-child(3){display:none}}
 
 /* FEM Sketch 3D: the ready-made floater. Added on top of the 2D app's styles. */
 #cv3{position:absolute;top:0;left:0;width:100%;height:100%;display:none;touch-action:none}
@@ -545,7 +547,7 @@ var FEM = (function () {
       for (k = 0; k < ts.length; k++) if (ts[k] > u[u.length - 1] + e && ts[k] < 1 - e) u.push(ts[k]);
       u.push(1);
       var straight = s.kind === 'line' || s.kind === 'free';
-      var hmax = fine ? G.diag / 32 : straight ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
+      var hmax = fine ? G.diag / (fine > 1 ? fine : 32) : straight ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
       for (k = 0; k < u.length - 1; k++) {
         var t0 = u[k], t1 = u[k + 1], len = (t1 - t0) * s.L;
         var nsub = isFinite(hmax) && hmax > 0 ? Math.max(1, Math.ceil(len / hmax - 1e-6)) : 1;
@@ -724,11 +726,14 @@ var FEM = (function () {
 
   function dofsOf(el, dof) { dof[0] = 3 * el.a; dof[1] = dof[0] + 1; dof[2] = dof[0] + 2; dof[3] = 3 * el.b; dof[4] = dof[3] + 1; dof[5] = dof[3] + 2; }
 
-  /* Global 6x6 consistent mass of a frame element (no rotary inertia of the section), row-major array of 36. */
+  /* Global 6x6 mass of a frame element (no rotary inertia of the section), row-major array of 36.
+     Across the member it is the consistent matrix of the cubic shape. Along the member it is the mean of the consistent and the lumped matrix:
+     that takes the leading error out of the two-node bar, so its frequencies are off by (kh)^4/480 where the consistent one is off by (kh)^2/24.
+     The price: the values no longer come down on the exact ones from above only. */
   function elemM(el, rhoA) {
     var L = el.L, c = el.c, s = el.s, m = rhoA * L, k = m / 420, ml = new Float64Array(36), T = new Float64Array(36), tmp = new Float64Array(36), out = new Float64Array(36), i, j, q, acc;
     function set(r, cc, v) { ml[r * 6 + cc] = v; ml[cc * 6 + r] = v; }
-    set(0, 0, m / 3); set(3, 3, m / 3); set(0, 3, m / 6);
+    set(0, 0, 5 * m / 12); set(3, 3, 5 * m / 12); set(0, 3, m / 12);
     set(1, 1, 156 * k); set(1, 2, 22 * L * k); set(1, 4, 54 * k); set(1, 5, -13 * L * k);
     set(2, 2, 4 * L * L * k); set(2, 4, 13 * L * k); set(2, 5, -3 * L * L * k);
     set(4, 4, 156 * k); set(4, 5, -22 * L * k); set(5, 5, 4 * L * L * k);
@@ -934,15 +939,35 @@ var FEM = (function () {
 
   /* Vibration modes: the lowest natural frequencies and their shapes.
      model: {prims, supports, E (Pa), A (m²), I (m⁴), rho (kg/m³)}; loads play no part. want = how many modes.
-     Method: consistent mass, then subspace iteration on K x = w² M x with the banded Cholesky factor.
+     Method: consistent mass for bending and the mean of consistent and lumped mass along the member, then subspace iteration on K x = w² M x with the banded Cholesky factor.
      A sketch that is not fully held also has free-body motions at 0 Hz. Those are known exactly from the geometry: they are counted (nrig),
      kept out of every vector, and K is factored with one unknown held for each of them, which changes nothing for vectors that carry none of them.
-     Each mode comes with err, an estimate of how far its w² may still be off (as a fraction); converged says all are within 1e-5. */
-  function modes(model, want) {
+     Each mode comes with err, an estimate of how far its w² may still be off (as a fraction); converged says all are within 1e-5.
+     Each mode also comes with
+       peak    the largest movement of the shape when it is scaled to unit modal mass (the integral of rho A |shape|² is 1), in 1/sqrt(kg);
+       mm      1 / peak², in kg: the modal mass of the shape when its largest movement is 1;
+       rot     the part that the turning of the cross-sections would add to that modal mass (rho I theta², left out here). Slender-beam theory
+               holds while it is small; with shear deformation, which is a few times larger again, the frequency is too high by a few times rot.
+     A large sketch gets fewer modes than were asked for (dropped says how many): the count is first cut to what the rounds allowed can settle,
+     and a mode that has still not settled at the end is left out with all above it, down to MIN_KEEP.
+     A sketch too large for that on the finer mesh is solved on the coarser one for MIN_KEEP modes (coarse is then true). */
+  var MODE_DIV = 48, MODE_DIV_COARSE = 32, MIN_KEEP = 6, NEED = 14, STEPS = [16, 12, 10, 8, 6];
+  function modes(model, want, div) {
+    if (div > 1) return modesAt(model, want, div, 0);
+    var r = modesAt(model, want, MODE_DIV, NEED);
+    if (!r.ok && r.heavy) {
+      var r2 = modesAt(model, Math.min(Math.floor(want) || MIN_KEEP, MIN_KEEP), MODE_DIV_COARSE, 0);
+      if (r2.ok) { r2.coarse = true; r2.dropped = Math.max(0, r.asked - r2.modes.length); r2.asked = r.asked; r2.why = r.why; }   // why fewer: 'size' = too much work for a phone, 'unsettled' = the values would not settle
+      return r2;
+    }
+    return r;
+  }
+  /* One mesh (pieces no longer than the sketch's size / div). need = the rounds that must be affordable, or 0 to take the count as asked. */
+  function modesAt(model, want, div, need) {
     if (!model.prims || !model.prims.length) return fail('empty');
     if (!(model.E > 0 && model.A > 0 && model.I > 0 && model.rho > 0 && isFinite(model.E * model.A * model.I * model.rho))) return fail('illcond');
     model = { prims: model.prims, supports: model.supports || [], ploads: [], dloads: [], E: model.E, A: model.A, I: model.I, rho: model.rho };   // loads play no part, not even in where the nodes go
-    var mesh = buildMesh(model, true), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, ND = 3 * N, i, j, k, a, b, it;
+    var mesh = buildMesh(model, div > 1 ? div : MODE_DIV_COARSE), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, ND = 3 * N, i, j, k, a, b, it;
     if (!elems.length) return fail('empty');
     var E = model.E, A = model.A, I = model.I, rhoA = model.rho * A;
     var H = holds(model, mesh), used = new Uint8Array(N);
@@ -952,11 +977,17 @@ var FEM = (function () {
     var S = assemble(mesh, H.fix, E, A, I, rhoA), eq = S.eq, neq = S.neq, bw = S.bw, W = bw + 1, K = S.K, M = S.M;
     if (neq - nrig < 1) return fail('nomove');
     want = Math.max(1, Math.min(Math.floor(want) || 6, neq - nrig));
-    var q = Math.min(neq - nrig, Math.max(2 * want, want + 8));
+    var asked = want;
     /* The page stands still while this runs, so the work is capped: none at all if setting up alone would take seconds,
        and otherwise as many rounds as fit in about the same time on any phone (counted in multiplications, not on a clock, so that every device gives the same answer). */
-    if (neq * W * W > 1e9 || nrig * nrig * neq > 1e9) return fail('toobig');
-    var CAP = Math.max(2, Math.min(300, Math.floor(1e9 / (q * neq * (6 * W + 4 * nrig + 3 * q)))));
+    if (neq * W * W > 1e9 || nrig * nrig * neq > 1e9) return heavy(fail('toobig'), asked, 'size');
+    function width(w) { return Math.min(neq - nrig, Math.max(2 * w, w + 8)); }
+    function rounds(w) { var qq = width(w); return Math.floor(1e9 / (qq * neq * (6 * W + 4 * nrig + 3 * qq))); }
+    if (need) {
+      for (i = 0; i < STEPS.length && rounds(want) < need; i++) if (STEPS[i] < want) want = STEPS[i];
+      if (rounds(want) < need) return heavy(fail('toobig'), asked, 'size');
+    }
+    var q = width(want), CAP = Math.max(2, Math.min(300, rounds(want)));
 
     var FM = nrig ? freeMotions(mesh, LS.loose, eq, neq, M, bw) : { R: [], MR: [], hold: [] };
     if (!FM || FM.R.length !== nrig) return fail('illcond');
@@ -1031,21 +1062,26 @@ var FEM = (function () {
     }
     it--;
 
+    /* modes that the rounds did not reach are left out, from the first such one up, but never below MIN_KEEP */
+    var keep = want;
+    if (!done) for (b = 0; b < want; b++) if (!atFloor[b] && !(est[b] <= TARGET)) { keep = Math.max(Math.min(want, MIN_KEEP), b); break; }
+
     /* the wanted shapes, sampled along every element and sized so the largest movement is 1 */
-    var NS = 8, dof = [0, 0, 0, 0, 0, 0], list = [], U = new Float64Array(ND), mass = 0, nEl = 0, change = 0, floorMax = 0, cut = false;
+    var NS = 8, dof = [0, 0, 0, 0, 0, 0], list = [], U = new Float64Array(ND), mass = 0, nEl = 0, change = 0, floorMax = 0, cut = false, rhoI = model.rho * I;
     for (j = 0; j < elems.length; j++) if (!elems[j].dup) { mass += rhoA * elems[j].L; nEl++; }
-    for (b = 0; b < want; b++) {
+    for (b = 0; b < keep; b++) {
       var xv = X[b], lam = mu[b], big = 0, bigAt = 0;
       for (i = 0; i < neq; i++) if (Math.abs(xv[i]) > big) { big = Math.abs(xv[i]); bigAt = i; }
-      var sgn = xv[bigAt] < 0 ? -1 : 1, shape = [], mx = 0, at = [nodes[0].x, nodes[0].y];
+      var sgn = xv[bigAt] < 0 ? -1 : 1, shape = [], mx = 0, at = [nodes[0].x, nodes[0].y], gm = 0, gr = 0;
       for (i = 0; i < ND; i++) U[i] = eq[i] >= 0 ? sgn * xv[eq[i]] : 0;
       for (j = 0; j < elems.length; j++) {
         var el = elems[j]; if (el.dup) continue; dofsOf(el, dof);
         var sm = sampleElem(el, nodes, U, dof, E, A, I, NS);
         for (k = 0; k <= NS; k++) if (sm[k][4] > mx) { mx = sm[k][4]; at = [sm[k][0], sm[k][1]]; }
         shape.push(sm);
+        var gi = shapeMass(el, U, dof); gm += rhoA * gi[0]; gr += rhoI * gi[1];
       }
-      if (!(mx > 0) || !isFinite(mx) || !isFinite(lam)) return fail('illcond');
+      if (!(mx > 0) || !isFinite(mx) || !isFinite(lam) || !(gm > 0)) return fail('illcond');
       for (j = 0; j < shape.length; j++) for (k = 0; k <= NS; k++) { shape[j][k][2] /= mx; shape[j][k][3] /= mx; shape[j][k][4] /= mx; }
       var w2 = lam > 0 ? lam : 0, om = Math.sqrt(w2);
       var err = lam > 0 ? Math.max(noise[b], isFinite(est[b]) ? est[b] : atFloor[b] ? 0 : 1) : 1;
@@ -1053,18 +1089,32 @@ var FEM = (function () {
         err = Math.max(10 * err, 1e-4); cut = true;
       } else if (err > floorMax) floorMax = err;
       if (err > change) change = err;
-      list.push({ f: om / (2 * PI), w: om, T: om > 0 ? 2 * PI / om : Infinity, shape: shape, at: at, err: err, rough: !(err <= ROUGH) });
+      list.push({ f: om / (2 * PI), w: om, T: om > 0 ? 2 * PI / om : Infinity, shape: shape, at: at, err: err, rough: !(err <= ROUGH), peak: mx / Math.sqrt(gm), mm: gm / (mx * mx), rot: gr / gm });
     }
-    if (!(change <= REFUSE)) return fail(floorMax <= REFUSE ? 'toobig' : 'illcond');      // more than about 1 % is open on a frequency: better no number than that one
+    if (!(change <= REFUSE)) return heavy(fail(floorMax <= REFUSE ? 'toobig' : 'illcond'), asked, 'unsettled');      // more than about 1 % is open on a frequency: better no number than that one
     return {
       ok: true, modes: list, nrig: nrig, nodes: nodes, elems: elems, diag: mesh.diag, nNodes: N, nElems: nEl, neq: neq, lost: H.lost, mass: mass,
-      iters: it, converged: change <= ROUGH, change: change, cut: cut
+      iters: it, converged: change <= ROUGH, change: change, cut: cut, asked: asked, dropped: asked - keep, why: keep < asked ? (want < asked ? 'size' : 'unsettled') : '', div: div, cap: CAP
     };
+  }
+  function heavy(r, want, why) { r.heavy = true; r.asked = want; r.why = why; return r; }
+
+  /* For one element and one set of node movements U: the integral over its length of (movement)², and of (turning of the cross-section)².
+     Across the member both come from the element's cubic shape. */
+  function shapeMass(el, U, dof) {
+    var c = el.c, s = el.s, L = el.L;
+    var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
+    var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
+    var a1 = L * r1, a2 = L * r2, dv = v1 - v2;
+    var ax = L * (u1 * u1 + u2 * u2) / 2;      // along the member the values at the nodes are the good ones, so they are summed as they stand; the straight line between them would lose (kh)²/6
+    var bd = L / 420 * (156 * (v1 * v1 + v2 * v2) + 108 * v1 * v2 + 4 * (a1 * a1 + a2 * a2) - 6 * a1 * a2 + 44 * (v1 * a1 - v2 * a2) + 26 * (v2 * a1 - v1 * a2));
+    var th = (36 * dv * dv + 6 * dv * (a1 + a2) + 4 * (a1 * a1 + a2 * a2) - 2 * a1 * a2) / (30 * L);
+    return [ax + bd, th];
   }
 
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, modes: modes, signedArea: signedArea
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
@@ -1086,9 +1136,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
   var ptrs = new Map(), gest = null, lock = false, stroke = null, toastTimer = null;
 
   var SUPN = { pin: 'Fixed support (pin)', clamp: 'Clamp', rollerY: 'Roller', rollerX: 'Side roller' };
-  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850],
-    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700], ['Timber 100 x 200 mm', 11, 200, 6667, 420], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400]];   // name, E GPa, A cm2, I cm4, density kg/m3
-  var NMODES = 6, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
+  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850, 5], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850, 5],
+    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700, 5], ['Timber 100 x 200 mm', 11, 200, 6667, 420, 19], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400, 3]];   // name, E GPa, A cm2, I cm4, density kg/m3, E / (shear stiffness per area): only for the estimate of how far slender-beam theory is off
+  var SHEAR_K = 5;   // the same ratio for values typed in by hand: a steel I-section or tube
+  var NMODES = 20, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
   var STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
   /* ---------- small helpers ---------- */
@@ -1111,6 +1162,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
     var dg = Math.max(1, Math.min(3, Math.floor(-Math.log10(m.err))));
     return '\u2248 ' + (m.f >= 1e-3 && m.f < 1e6 ? String(+m.f.toPrecision(dg)) : m.f.toExponential(dg - 1));
   }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures, for the peak of a mode shape
+  /* How much too high slender-beam theory puts a mode, as a fraction of its frequency. rot is the share that the turning of the cross-sections
+     would add to the modal mass; shear deformation adds about E/(kG) times as much again, taken as 5 here (a steel I-section). */
+  function shearK() { var k = SHEAR_K; PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) k = p[5]; }); return k; }
+  /* How far slender-beam theory puts a mode too high: with shear and rotary inertia, w² falls by about 1 + (1 + E/kG) * (rotary share), exact to first order for a pinned beam */
+  function tooHigh(m) { return Math.sqrt(1 + (1 + shearK()) * (m.rot || 0)) - 1; }
+  function stars(m) { var t = tooHigh(m); return t > 0.2 ? ' **' : t > 0.03 ? ' *' : ''; }
   function primLen(pr) { var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, s = 0; for (var j = 0; j < m; j++) s += FEM.dist(P[j], P[(j + 1) % n]); return s; }
   function bounds() {
     var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -1624,11 +1682,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
       }
       ctx.stroke();
     }
-    label('Mode ' + (ui.mi + 1) + ' of ' + R.modes.length + ':  ' + fHz(md) + ' Hz', 12, 17, pal.member, 'left', 13);
+    label('Mode ' + (ui.mi + 1) + ' of ' + R.modes.length + ':  ' + fHz(md) + ' Hz' + stars(md), 12, 17, pal.member, 'left', 13);
     var lw = 96, lx = cw - lw - 12, ly = 12, gr = ctx.createLinearGradient(lx, 0, lx + lw, 0);
     for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, ramp(i / 4));
     ctx.fillStyle = gr; ctx.fillRect(lx, ly, lw, 8);
-    label('still', lx, ly + 18, pal.text, 'left'); label('moves most', lx + lw, ly + 18, pal.text, 'right');
+    label('0', lx, ly + 18, pal.text, 'left'); label(fPk(md.peak) + ' /\u221akg', lx + lw, ly + 18, pal.text, 'right');   // the shape at unit modal mass: the list explains it
   }
   function drawPending() {
     var pd = ui.pending; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -1769,7 +1827,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
     if (ui.result) { $('resMax').textContent = 'Largest movement ' + f3(ui.result.maxDisp * 1e3) + ' mm'; $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); }
     if (ui.modes) {
       var md = ui.modes.modes[ui.mi], nm = ui.modes.modes.length;
-      $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz';
+      $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz' + stars(md);
       $('bModePrev').disabled = nm < 2; $('bModeNext').disabled = nm < 2;
       $('modeAmp').textContent = 'size ×' + trim(ui.mAmp, 2); $('bPlay').textContent = ui.play ? 'Pause' : 'Play';
     }
@@ -1861,24 +1919,31 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
     var notes = [], warn = false;
     if (r.lost) { notes.push(r.lost === 1 ? '1 support is not on the structure and was left out.' : r.lost + ' supports are not on the structure and were left out.'); warn = true; }
     if (!r.converged) { notes.push(r.cut ? SLOW : ROUGH); warn = true; }
+    if (r.dropped > 0) notes.push(FEWER(r));
     if (!cfg.rhoSet) { notes.push('No density was saved with this section, so ' + trim(cfg.rho, 1) + ' kg/m\u00b3 is used. You can change it in the menu.'); cfg.rhoSet = true; save(); }
     if (r.nrig && !keep) notes.push(S.supports.length ? 'Not fully held: ' + freeText(r.nrig) + ' left out of the list.' : 'No supports, so these are the modes of the structure floating free. ' + freeText(r.nrig) + ' left out of the list.');
     if (notes.length) toast(notes.join(' '), null, null, warn ? 'warn' : '', 4000 + 2500 * notes.length);
   }
   var ROUGH = 'Rounding limits how exactly this sketch can be solved, so the frequencies marked \u2248 are rough.';
   var SLOW = 'This sketch is large or has many members that are nearly alike, so the frequencies marked \u2248 are rough.';
+  function FEWER(r) { var n = r.modes.length; return r.why === 'size' ? 'This sketch is large, so ' + (n === 1 ? 'the first mode is' : 'the first ' + n + ' modes are') + ' shown and not ' + r.asked + '.' : 'Only the first ' + n + ' of ' + r.asked + ' modes settled for this sketch, so ' + (n === 1 ? 'that one is' : 'those are') + ' shown.'; }
   function freeText(n) { return n === 1 ? '1 free-body motion at 0 Hz is' : n + ' free-body motions at 0 Hz are'; }
   function modeDetails(r) {
     var h = '<p>Lowest natural frequencies. Tap a row to watch that mode.</p>';
-    h += '<table><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>&omega; rad/s</th></tr>';
+    var star = 0;
+    h += '<table class="modes"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
     r.modes.forEach(function (m, i) {
-      h += '<tr class="pick' + (i === ui.mi ? ' cur' : '') + '" data-mi="' + i + '"><td>' + (i + 1) + '</td><td>' + fHz(m) + '</td><td>' + (m.rough ? '' : f4(m.T)) + '</td><td>' + (m.rough ? '' : f4(m.w)) + '</td></tr>';
+      var st = stars(m); if (st) star = Math.max(star, st.length - 1);
+      h += '<tr class="pick' + (i === ui.mi ? ' cur' : '') + '" data-mi="' + i + '"><td>' + (i + 1) + '</td><td>' + fHz(m) + st + '</td><td>' + (m.rough ? '' : f4(m.T)) + '</td><td>' + fPk(m.peak) + '</td><td>' + fPk(100 * m.mm / r.mass) + ' %</td></tr>';
     });
     h += '</table>';
+    h += '<p><b>Peak</b> is the largest movement of the mode shape once the shape is scaled to unit modal mass (&int;&rho;A&phi;&sup2; = 1 over all members), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p>';
+    if (star) h += '<p>* Slender-beam theory puts this mode too high, likely by more than 3 %' + (star > 1 ? ' (** by more than 20 %)' : '') + ': the shape bends over lengths that are short next to the depth of the section, where shear deformation and the turning of the cross-sections count. ' + (shearK() === SHEAR_K ? 'The estimate assumes a steel I-section or tube.' : 'The estimate uses a shear stiffness typical of the chosen section.') + ' Starred modes may also come in a different order in the real structure.</p>';
+    if (r.dropped > 0) h += '<p>' + FEWER(r) + '</p>';
     if (!r.converged) h += '<p class="warn">' + (r.cut ? SLOW : ROUGH + ' Very short pieces next to long ones, or a very thin section, cause this.') + '</p>';
     if (r.nrig) h += '<p>This sketch is not fully held, so it can also move without bending. ' + freeText(r.nrig) + ' left out of the list.</p>';
     h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, density ' + trim(r.rho, 1) + ' kg/m&sup3; for every member. Total mass ' + f4(r.mass) + ' kg.</p>';
-    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members come out somewhat too high. Four figures are shown, and the last one can be off by a unit or two.</p>';
+    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members and the higher modes come out too high. Four figures of that model are shown, and the last one can be off by a unit or two.</p>';
     $('detTitle').textContent = 'Vibration modes'; $('detBody').innerHTML = h;
   }
   function details(r) {
@@ -2328,7 +2393,8 @@ var FEM3 = (function () {
     return { t: t, r: w, c: c, U: Ue };
   }
 
-  /* Vibration modes by subspace iteration. Returns the lowest `want` modes, including free-body ones if the model is not held. */
+  /* Vibration modes by subspace iteration. Returns the lowest `want` modes, including free-body ones if the model is not held.
+     Each shape is sized so that its largest node movement is 1; peak is that largest movement when the shape is scaled to unit modal mass instead, in 1/sqrt(kg). */
   function modes(model, want) {
     var nodes = model.nodes, N = nodes.length, i, j, k, it;
     if (!N || !model.elems.length) return fail('empty');
@@ -2378,7 +2444,7 @@ var FEM3 = (function () {
       for (i = 0; i < N; i++) mx = Math.max(mx, Math.hypot(sh[6 * i], sh[6 * i + 1], sh[6 * i + 2]));
       if (mx > 0) for (i = 0; i < ND; i++) sh[i] /= mx;
       var free = lam < 1e-4 * sig;
-      out.push({ f: sqrt(Math.max(0, lam)) / (2 * PI), lam: lam, shape: sh, rigid: free });
+      out.push({ f: sqrt(Math.max(0, lam)) / (2 * PI), lam: lam, shape: sh, rigid: free, peak: mx });
     }
     return { ok: true, model: model, P: P, modes: out, mass: total, iterations: it + 1, nFree: n };
   }
@@ -2560,7 +2626,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
 (function () {
   'use strict';
   if (typeof document === 'undefined' || typeof FEM3 === 'undefined') return;
-  var PI = Math.PI, KEY = 'femsketch3d.v1', GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, YIELD = 355e6;
+  var PI = Math.PI, KEY = 'femsketch3d.v1', NMODES = 20, GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, YIELD = 355e6;
   function $(id) { return document.getElementById(id); }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
@@ -2634,9 +2700,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   }
 
   /* ---------- the model and its drawing surface ---------- */
+  var MODE_STRUT = 2;   // for vibration modes every strut piece is cut in this many, so that the struts' second bending shapes are right to about a part in a thousand
+  function floaterOpts(nStrut) { var o = S.opts; return { tHull: o.tHull / 1000, tStrut: o.tStrut / 1000, E: o.E * 1e9, G: o.G * 1e9, rho: o.rho, struts: o.struts, rigid: o.rigid, nStrut: nStrut }; }
   function remodel() {
     var o = S.opts, i, n0 = S.supports.length + S.loads.length + S.dloads.length;
-    M = FEM3.floater({ tHull: o.tHull / 1000, tStrut: o.tStrut / 1000, E: o.E * 1e9, G: o.G * 1e9, rho: o.rho, struts: o.struts, rigid: o.rigid });
+    M = FEM3.floater(floaterOpts());
     SK = FEM3.skin(M); keyIx = Object.create(null); memIx = Object.create(null);
     M.nodes.forEach(function (n, k) { keyIx[n.key] = k; });
     M.members.forEach(function (m) { memIx[m.key] = m.id; });
@@ -2870,7 +2938,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
       label('0', x0, y0 - 9, pal.text, 'left');
-      label(modes ? 'most' : f3(ui.maxShown * 1e3) + ' mm', x0 + w, y0 - 9, pal.text, 'right');
+      label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : f3(ui.maxShown * 1e3) + ' mm', x0 + w, y0 - 9, pal.text, 'right');   // for a mode: the largest movement of the shape at unit modal mass
     }
   }
 
@@ -2941,13 +3009,34 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     busy = true; toast('Working out the vibration modes...', '', 20000);
     setTimeout(function () {
       var r;
-      try { r = FEM3.modes({ nodes: M.nodes, elems: M.elems, secs: M.secs, E: M.E, G: M.G, rho: M.rho, supports: [] }, 16); }
+      try {
+        /* the same hull with finer struts; every node on screen is one of its nodes, and the shapes are read off at those */
+        var nS0 = 0; M.members.forEach(function (m) { if (m.type === 'strut') nS0 = m.elems.length; });
+        var Mf = nS0 ? FEM3.floater(floaterOpts(MODE_STRUT * nS0)) : M, fix = Object.create(null), from = [];
+        Mf.nodes.forEach(function (n, k) { fix[n.key] = k; });
+        M.nodes.forEach(function (n) { var m = Mf !== M && /^s(\d+):(\d+)$/.exec(n.key); from.push(fix[m ? 's' + m[1] + ':' + MODE_STRUT * m[2] : n.key]); });
+        r = FEM3.modes({ nodes: Mf.nodes, elems: Mf.elems, secs: Mf.secs, E: Mf.E, G: Mf.G, rho: Mf.rho, supports: [] }, NMODES + 6);   // the six free-body motions come first
+        var SKf = r.ok && Mf !== M ? FEM3.skin(Mf) : SK;
+        if (r.ok) r.modes.forEach(function (q) {
+          var sh = new Float64Array(6 * M.nodes.length), i, d;
+          /* the largest movement anywhere on the hull surface, taken on the finer model the mode was worked out on (the shape arrives with its largest node movement set to 1) */
+          var dm = FEM3.skinMotion(SKf, q.shape), mx = 0, nv = dm.length / 3;
+          for (i = 0; i < nv; i++) { var mv = Math.hypot(dm[3 * i], dm[3 * i + 1], dm[3 * i + 2]); if (mv > mx) mx = mv; }
+          q.skinMax = mx;
+          for (i = 0; i < M.nodes.length; i++) for (d = 0; d < 6; d++) sh[6 * i + d] = q.shape[6 * from[i] + d];
+          q.shape = sh;
+        });
+      }
       catch (err) { busy = false; if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return; }
       busy = false;
       if (!r.ok) { toast(r.msg, 'warn', 6000); return; }
-      var list = r.modes.filter(function (q) { return !q.rigid; });
+      var list = r.modes.filter(function (q) { return !q.rigid; }).slice(0, NMODES);
       if (!list.length) { toast('No vibration mode was found.', 'warn'); return; }
-      list.forEach(function (q) { q.local = strutShare(q.shape) > 0.5; });
+      list.forEach(function (q) {
+        q.local = strutShare(q.shape) > 0.5;
+        /* the largest movement anywhere on the hull surface, for the shape at unit modal mass: what the color scale runs up to */
+        q.peak = q.peak * q.skinMax; q.mm = q.peak > 0 ? 1 / (q.peak * q.peak) : 0;
+      });
       ui.modes = { list: list, mass: r.mass, size: modelSize(), nRigid: r.modes.length - list.length }; ui.modeIx = 0; ui.amp = 1;
       hideToast(); if (ui.on) setMode('modes');
     }, 30);
@@ -3161,10 +3250,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     h += LIMITS;
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Results';
   }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures
   function modeDetails() {
-    var h = '<p>Vibration modes of the steel hull alone, free in the air</p><table><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>What moves</th></tr>';
-    ui.modes.list.forEach(function (q, i) { h += '<tr' + (i === ui.modeIx ? ' style="font-weight:600"' : '') + '><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td><td>' + f3(1 / q.f) + '</td><td>' + (q.local ? 'Struts only' : 'Whole hull') + '</td></tr>'; });
-    h += '</table><p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms. In a mode marked Struts only, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the assumed strut wall.</p>';
+    var h = '<p>Vibration modes of the steel hull alone, free in the air. Tap a row to watch that mode.</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
+    ui.modes.list.forEach(function (q, i) { h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mi3="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td><td>' + f3(1 / q.f) + '</td><td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mm / ui.modes.mass) + ' %</td><td>' + (q.local ? 'Struts' : 'Hull') + '</td></tr>'; });
+    h += '</table><p><b>Peak</b> is the largest movement anywhere on the hull surface once the mode shape is scaled to unit modal mass (&phi;&#7488;M&phi; = 1, where M also holds the turning inertia of the members), the scaling FE programs usually report. The color scale runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the steel mass. A mode has no size of its own, so neither value is a deflection.</p>';
+    h += '<p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms; any mix of such a pair is a mode too, so the peak and modal mass of a pair can differ from another program\u2019s. In a mode marked Struts, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the assumed strut wall.</p>';
     h += '<p>Mass in the model: ' + grp(ui.modes.mass / 1000) + ' t of steel, with no ballast, tower, turbine or water moving with the hull. In the water all of those add mass, so the real frequencies are lower than these.</p>';
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Vibration modes';
   }
@@ -3291,6 +3382,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     $('b3AmpDown').addEventListener('click', function () { ui.amp = AMPS[Math.max(0, AMPS.indexOf(ui.amp) - 1)]; sync(); });
     $('b3AmpUp').addEventListener('click', function () { ui.amp = AMPS[Math.min(AMPS.length - 1, AMPS.indexOf(ui.amp) + 1)]; sync(); });
     $('b3ModeList').addEventListener('click', function () { if (ui.modes) { modeDetails(); openSheet('details3'); } });
+    $('det3Body').addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== this && !(el.getAttribute && el.getAttribute('data-mi3') !== null)) el = el.parentNode;
+      if (el && el !== this && ui.modes && ui.mode === 'modes') { ui.modeIx = Math.max(0, Math.min(ui.modes.list.length - 1, +el.getAttribute('data-mi3') || 0)); closeSheets(); setModeShape(); sync(); draw(); }
+    });
     each('[data-c3]', function (b) { b.addEventListener('click', function () {
       var id = b.getAttribute('data-c3');
       if (custom() && !again(b, 'Tap again to replace yours')) return;
