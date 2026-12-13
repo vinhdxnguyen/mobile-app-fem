@@ -4,30 +4,13 @@ A touch app for simple finite element analysis of 2D frames. Sketch members with
 
 It is one web page with no server behind it. Sketches are kept on the device that drew them and are sent nowhere.
 
-## Files
+## Open the app
 
-- `index.html`: the whole app.
-- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
+`https://vinhdxnguyen.github.io/mobile-app-fem/`
 
-Keep all six files together at the top level of the repository.
+That link runs the app in any phone or computer browser. This repository page shows only the files, not the running app.
 
-## Put it on GitHub Pages
-
-1. On GitHub, create a new repository. On a free account it has to be **Public** for GitHub Pages to work.
-2. On the repository page, choose **Add file**, then **Upload files**. Add the six files above (and this README if you like) and commit them to the main branch.
-3. Open **Settings**, then **Pages**. Under **Build and deployment**, set **Source** to **Deploy from a branch**, pick the **main** branch and the **/ (root)** folder, and press **Save**.
-4. GitHub says publishing can take up to 10 minutes. The app is then at:
-
-   `https://YOUR-USERNAME.github.io/REPOSITORY-NAME/`
-
-To update the app later, upload the new files over the old ones. A phone that has saved the app loads the new version the next time it is opened with a connection.
-
-## Who can open it
-
-- The link above opens the running app, in any phone or computer browser. This is the link to give a colleague.
-- The repository link (`github.com/YOUR-USERNAME/REPOSITORY-NAME`) shows only the list of files and this page, not the running app.
-- A GitHub Pages site is public on the internet. Anyone who has the link can open the app, and a public repository can be found and read by anyone.
-- Each person's sketches stay on their own phone. Nobody sees anyone else's.
+Anyone who has the link can open the app. Each person's sketches stay on their own phone. Nobody sees anyone else's.
 
 ## Save it on a phone and use it offline
 
@@ -85,3 +68,12 @@ The plates and shells use a flat four-node element that bends, shears and stretc
 - Vibration modes count only the members' own mass (density times area), spread along each member. They move in the plane of the sketch only. Slender-beam theory is used, with no shear deformation or rotary inertia, so short, deep members and the higher modes come out too high; the list marks such modes with * (likely more than 3 % too high) or ** (more than 20 %). A mode has no size of its own: the drawn swing is for looking at its shape, and the peak on the color bar belongs to unit modal mass and is not a deflection.
 
 It is a sketching and learning tool. Check anything that matters with your usual design software.
+
+## Files
+
+- `index.html`: the whole app.
+- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
+- `source/src/`: the code the app is built from.
+- `source/build/`: the build script and the automated tests. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`.
+
+The six files of the app stay together at the top level of the repository, because GitHub Pages serves the site from there. A change pushed to the `main` branch is published again by GitHub, which can take a few minutes. A phone that has saved the app loads the new version the next time it is opened with a connection.
