@@ -295,6 +295,13 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#b3Solve'); t.frame(); ok('I with reduced motion the result is shown without the build-up', t.ui().mode === 'result' && t.ui().anim === 1 && t.errors.length === 0, t.errors);
   t.close();
 
+  // tiny leftovers in the result tables read as 0, not as powers of ten
+  t = open(O({ hash: '#floater' })); await t.wait(120);
+  t.click('#b3Solve'); t.click('#b3Details');
+  const cells = Array.from(t.doc.querySelectorAll('#det3Body td, #det3Body th')).map((c) => c.textContent);
+  ok('I the result tables hold no power-of-ten leftovers', cells.length > 40 && !cells.some((c) => /\de[-+]\d/.test(c)) && cells.indexOf('5.29') >= 0, cells.filter((c) => /\de[-+]\d/.test(c)).join(' '));
+  t.close();
+
   // J: the 2D app beside the 3D screen
   t = open(O({})); await t.wait(120);
   const two = () => t.win.FEMSketch.ui;

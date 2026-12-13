@@ -2564,6 +2564,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
   function $(id) { return document.getElementById(id); }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
+  function z3(v) { return Math.abs(v) < 5e-4 ? '0' : f3(v); }   // for the result tables: below half a thousandth of the unit is shown as 0
   function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
   function grp(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
@@ -3138,7 +3139,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
       if (hasWater()) h += '<p>Take the tilt as rough. The water springs give only the part of the stability that comes from the waterline area. On a real floater the weight sits above the centre of buoyancy, which lowers the stability, the leaning tower adds load, and the mooring holds back a little. So the real tilt is likely larger. The bending of the hull does not depend on this.</p>';
     }
     h += '<h3>Members</h3><table><tr><th>Member</th><th>Axial MN</th><th>Bending MN·m</th><th>Stress MPa</th></tr>';
-    M.members.forEach(function (m) { var q = by[m.id]; h += '<tr><td>' + m.name + '</td><td>' + f3(q.N / 1e6) + '</td><td>' + f3(q.M / 1e6) + '</td><td>' + f3(q.sig / 1e6) + '</td></tr>'; });
+    M.members.forEach(function (m) { var q = by[m.id]; h += '<tr><td>' + m.name + '</td><td>' + z3(q.N / 1e6) + '</td><td>' + z3(q.M / 1e6) + '</td><td>' + z3(q.sig / 1e6) + '</td></tr>'; });
     h += '</table><p>Axial: plus is tension. Bending is the largest moment along the member. Stress is the nominal beam stress from axial force and bending with the wall thickness in the model settings; it leaves out local plate bending, stiffeners and joint hot spots.</p>';
     var st = M.members.filter(function (m) { return m.type === 'strut' && by[m.id].N < 0; });
     if (st.length) {
@@ -3147,13 +3148,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     }
     h += '<h3>Support reactions</h3><table><tr><th>Support</th><th>X MN</th><th>Y MN</th><th>Z MN</th></tr>';
     function who(q) { return M.nodes[q.n].name + '<br><span style="color:var(--muted);font-size:12.5px">' + S.supports.filter(function (x) { return keyIx[x.key] === q.n; }).map(function (x) { return SUP[x.type].name; }).join(' + ') + '</span>'; }
-    r.reactions.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + f3(q.r[0] / 1e6) + '</td><td>' + f3(q.r[1] / 1e6) + '</td><td>' + f3(q.r[2] / 1e6) + '</td></tr>'; });
-    h += '<tr><th>Sum of reactions</th><th>' + f3(r.sums.r[0] / 1e6) + '</th><th>' + f3(r.sums.r[1] / 1e6) + '</th><th>' + f3(r.sums.r[2] / 1e6) + '</th></tr>';
-    h += '<tr><th>Sum of loads</th><th>' + f3(r.sums.f[0] / 1e6) + '</th><th>' + f3(r.sums.f[1] / 1e6) + '</th><th>' + f3(r.sums.f[2] / 1e6) + '</th></tr></table>';
+    r.reactions.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + z3(q.r[0] / 1e6) + '</td><td>' + z3(q.r[1] / 1e6) + '</td><td>' + z3(q.r[2] / 1e6) + '</td></tr>'; });
+    h += '<tr><th>Sum of reactions</th><th>' + z3(r.sums.r[0] / 1e6) + '</th><th>' + z3(r.sums.r[1] / 1e6) + '</th><th>' + z3(r.sums.r[2] / 1e6) + '</th></tr>';
+    h += '<tr><th>Sum of loads</th><th>' + z3(r.sums.f[0] / 1e6) + '</th><th>' + z3(r.sums.f[1] / 1e6) + '</th><th>' + z3(r.sums.f[2] / 1e6) + '</th></tr></table>';
     var mom = r.reactions.filter(function (q) { return Math.hypot(q.r[3], q.r[4], q.r[5]) > 1e3; });
     if (mom.length) {
       h += '<table><tr><th>Fixing moment</th><th>X MN·m</th><th>Y MN·m</th><th>Z MN·m</th></tr>';
-      mom.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + f3(q.r[3] / 1e6) + '</td><td>' + f3(q.r[4] / 1e6) + '</td><td>' + f3(q.r[5] / 1e6) + '</td></tr>'; });
+      mom.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + z3(q.r[3] / 1e6) + '</td><td>' + z3(q.r[4] / 1e6) + '</td><td>' + z3(q.r[5] / 1e6) + '</td></tr>'; });
       h += '</table>';
     }
     h += '<h3>Model</h3><p>' + r.nNodes + ' nodes, ' + r.nElems + ' beam elements, ' + r.nFree + ' unknowns. Hull wall ' + trim(S.opts.tHull, 1) + ' mm, strut wall ' + trim(S.opts.tStrut, 1) + ' mm, E ' + trim(S.opts.E, 1) + ' GPa' + (S.opts.struts ? '' : ', struts left out') + (S.opts.rigid ? '' : ', no rigid joints inside the columns') + '.</p>';
