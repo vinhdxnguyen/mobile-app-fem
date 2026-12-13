@@ -23,7 +23,8 @@
 .sheet ul.l3{margin:6px 0;padding-left:18px;font-size:14px;color:var(--muted)}
 .sheet ul.l3 li{margin:3px 0}
 .sheet .field .name3{flex:1 1 auto}
-#model3 .head,#details3 .head{position:sticky;top:0;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
+/* a sticky box is placed from the inside of the sheet's padding, so it is pulled up by that padding to sit at the very top */
+#model3 .head,#details3 .head{position:sticky;top:-14px;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
 #opts3 #res3Where{flex:0 0 auto}
 @media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}.c3{padding:0 8px}}
 @media (orientation:landscape) and (max-height:500px){#opts3{padding-top:4px;padding-bottom:4px}#tools3{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools3 button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
