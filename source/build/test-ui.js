@@ -1,0 +1,377 @@
+const { open, wobble, roughCircle } = require('./harness');
+let pass = 0, fail = 0;
+function ok(c, name, extra) { if (c) { pass++; } else { fail++; console.log('FAIL', name, extra === undefined ? '' : extra); } }
+function near(a, b, tol) { return Math.abs(a - b) <= tol; }
+(async () => {
+  // ---------- A. requirement 2, 3, 4, 5: cantilever drawn by hand ----------
+  let t = open();
+  await t.wait(120);
+  ok(t.errors.length === 0, 'no load errors', t.errors);
+  ok(t.ui().mode === 'draw' && !t.hidden('oDraw') && t.hidden('oSupport'), 'starts in draw mode');
+  ok(t.doc.getElementById('bUndo').disabled, 'undo disabled at start');
+  t.strokeWorld(wobble([[0.07, -0.05], [3.93, 0.06]], 0.08, 30));
+  ok(!t.hidden('fit'), 'prompt shows after a wobbly line');
+  ok(/straight line \(4 m\)\. Straighten it\?/.test(t.text('fitText')), 'prompt asks to straighten', t.text('fitText'));
+  ok(t.buttons('#fitBtns').join('|') === 'Straighten|Keep as drawn|Discard', 'line prompt buttons', t.buttons('#fitBtns'));
+  ok(t.S().prims.length === 0, 'nothing added before the answer');
+  t.clickText('#fitBtns', 'Straighten');
+  ok(t.hidden('fit'), 'prompt closes');
+  let P = t.S().prims;
+  ok(P.length === 1 && P[0].kind === 'line' && JSON.stringify(P[0].pts) === '[[0,0],[4,0]]', 'line snapped to (0,0)-(4,0)', JSON.stringify(P));
+  ok(!t.doc.getElementById('bUndo').disabled, 'undo enabled');
+  ok(/Straight line, 4 m/.test(t.text('toastText')), 'toast names the line', t.text('toastText'));
+  t.png('out/02-line.png');
+  // support
+  t.click('#tools button[data-mode="support"]');
+  ok(t.ui().mode === 'support' && !t.hidden('oSupport') && t.hidden('oDraw'), 'support mode');
+  t.click('[data-sup="clamp"]');
+  t.tapWorld([0, 0], [6, -9]);                       // a sloppy tap near the left end
+  ok(t.S().supports.length === 1 && t.S().supports[0].type === 'clamp' && t.S().supports[0].x === 0 && t.S().supports[0].y === 0, 'clamp at the left end', JSON.stringify(t.S().supports));
+  t.tapWorld([2, 2]);                                 // tap in empty space
+  ok(t.S().supports.length === 1 && /Tap a point on the structure/.test(t.text('toastText')), 'tap off the structure adds nothing');
+  // load
+  t.click('#tools button[data-mode="load"]');
+  ok(t.text('loadUnit') === 'kN' && t.doc.getElementById('loadVal').value === '10', 'load defaults', t.text('loadUnit') + ' ' + t.doc.getElementById('loadVal').value);
+  ok(t.doc.querySelector('[data-dir="normal"]').hidden && !t.doc.querySelector('[data-dir="cw"]').hidden, 'point load shows moment buttons only');
+  t.tapWorld([4, 0], [-7, 8]);
+  ok(t.S().ploads.length === 1 && t.S().ploads[0].fy === -10 && t.S().ploads[0].x === 4, 'point load 10 kN down at the tip', JSON.stringify(t.S().ploads));
+  t.png('out/03-loaded.png');
+  // solve
+  t.click('#bSolve');
+  ok(t.ui().mode === 'result' && !t.hidden('oResult'), 'result mode after solve', t.text('toastText'));
+  const exact = 10e3 * 64 / (3 * 210e9 * 1943e-8) * 1e3;   // mm
+  ok(near(t.ui().result.maxDisp * 1e3, exact, 0.01), 'tip deflection = PL^3/3EI', t.ui().result.maxDisp * 1e3 + ' vs ' + exact);
+  ok(/52\.3 mm/.test(t.text('resMax')), 'max shown', t.text('resMax'));
+  ok(/×/.test(t.text('resScale')), 'scale shown', t.text('resScale'));
+  await t.wait(900);
+  t.png('out/04-result.png');
+  ok(t.ui().anim === 1, 'animation finished');
+  t.click('#bDetails');
+  ok(!t.hidden('details') && /Clamp \(0, 0\)/.test(t.text('detBody')) && /40/.test(t.text('detBody')), 'details list reactions', t.text('detBody'));
+  t.click('#details [data-close]');
+  ok(t.hidden('details') && t.hidden('backdrop'), 'details close');
+  const s0 = t.ui().scale; t.click('#bScaleUp'); ok(t.ui().scale > s0, 'scale up'); t.click('#bScaleDown'); ok(t.ui().scale === s0, 'scale down', t.ui().scale + ' ' + s0);
+  t.tapWorld([4, 0]);
+  ok(t.ui().readout && near(t.ui().readout[4] * 1e3, exact, 0.01), 'tap in results reads a point');
+  t.png('out/05-readout.png');
+  // leaving results by choosing a tool
+  t.click('#tools button[data-mode="draw"]');
+  ok(t.ui().mode === 'draw' && t.ui().result === null, 'back to draw');
+  const saved = t.win.localStorage.getItem('femsketch.v1');
+  ok(!!saved && JSON.parse(saved).S.prims.length === 1, 'sketch saved on the device');
+  t.close();
+
+  // ---------- B. it comes back after closing ----------
+  t = open({ storage: { 'femsketch.v1': saved } });
+  await t.wait(120);
+  ok(t.S().prims.length === 1 && t.S().supports.length === 1 && t.S().ploads.length === 1, 'sketch restored after reopening');
+  ok(t.errors.length === 0, 'no errors on restore', t.errors);
+  t.click('#bSolve'); ok(t.ui().mode === 'result', 'restored sketch solves');
+  t.close();
+  t = open({ storage: { 'femsketch.v1': '{bad json' } });
+  await t.wait(120);
+  ok(t.errors.length === 0 && t.S().prims.length === 0, 'broken saved data is ignored', t.errors);
+  t.close();
+
+  // ---------- C. circles, arcs, shapes, free strokes ----------
+  t = open();
+  await t.wait(120);
+  t.strokeWorld(roughCircle([0.1, 1.05], 1.45, 0.06));
+  ok(/Looks like a circle \(radius 1\.5 m\)\. Fit it to a true circle\?/.test(t.text('fitText')), 'circle prompt', t.text('fitText'));
+  ok(t.buttons('#fitBtns').join('|') === 'Fit circle|Keep as drawn|Discard', 'circle prompt buttons', t.buttons('#fitBtns'));
+  t.png('out/06-circle-prompt.png');
+  t.clickText('#fitBtns', 'Fit circle');
+  P = t.S().prims;
+  ok(P.length === 1 && P[0].kind === 'circle' && P[0].r === 1.5 && P[0].c[0] === 0 && P[0].c[1] === 1 && P[0].pts.length === 64 && P[0].closed, 'circle fitted: centre (0,1), r 1.5', JSON.stringify([P[0].c, P[0].r, P[0].pts.length]));
+  // support at bottom of the circle, load on top
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="pin"]'); t.tapWorld([0, -0.5], [4, 5]);
+  ok(t.S().supports.length === 1 && near(t.S().supports[0].x, 0, 1e-9) && near(t.S().supports[0].y, -0.5, 1e-9), 'pin at circle bottom', JSON.stringify(t.S().supports));
+  t.click('[data-sup="rollerY"]'); t.tapWorld([1.5, 1], [3, 3]);
+  ok(t.S().supports.length === 2 && t.S().supports[1].type === 'rollerY', 'roller on the circle side');
+  t.click('#tools button[data-mode="load"]'); t.click('[data-kind="surface"]');
+  ok(t.text('loadUnit') === 'kN/m' && !t.doc.querySelector('[data-dir="normal"]').hidden && t.doc.querySelector('[data-dir="cw"]').hidden, 'surface load options');
+  t.click('[data-dir="normal"]'); t.setInput('loadVal', 8);
+  t.tapWorld([-1.5, 1], [2, 0]);
+  ok(t.S().dloads.length === 1 && t.S().dloads[0].w === 8 && t.S().dloads[0].dir === 'normal', 'pressure on the ring', JSON.stringify(t.S().dloads));
+  t.png('out/07-ring-pressure.png');
+  t.tapWorld([-1.5, 1], [2, 0]);
+  ok(t.S().dloads.length === 1 && t.S().dloads[0].w === -8, 'second tap flips the pressure');
+  t.click('#bUndo'); ok(t.S().dloads[0].w === 8, 'undo restores outward pressure');
+  t.click('#bSolve');
+  ok(t.ui().mode === 'result', 'ring solves', t.text('toastText'));
+  await t.wait(900); t.png('out/08-ring-result.png');
+  // undo from the result screen leaves results
+  t.click('#bUndo'); ok(t.ui().mode !== 'result' && t.S().dloads.length === 0, 'undo in results goes back to editing');
+  t.click('#bRedo'); ok(t.S().dloads.length === 1, 'redo');
+  // erase
+  t.click('#tools button[data-mode="erase"]');
+  t.tapWorld([-1.5, 1]); ok(t.S().dloads.length === 0 && t.S().prims.length === 1, 'erase removes the surface load first');
+  t.tapWorld([1.5, 1]); ok(t.S().supports.length === 1, 'erase removes the roller');
+  t.tapWorld([-1.5, 1]); ok(t.S().prims.length === 0 && t.S().supports.length === 0, 'erase removes the circle and its orphan support', JSON.stringify(t.S()));
+  t.click('#bUndo'); ok(t.S().prims.length === 1 && t.S().supports.length === 1, 'undo brings them back');
+  t.close();
+
+  // rectangle in one stroke, arc, free stroke, keep as drawn, discard, straight-line alternative
+  t = open();
+  await t.wait(120);
+  t.strokeWorld(wobble([[-2, 0], [-2, 2.05], [1.05, 2], [1, 0.02], [-1.95, 0.03]], 0.05, 16));
+  ok(/straight sides/.test(t.text('fitText')), 'rectangle prompt', t.text('fitText'));
+  t.png('out/09-rect-prompt.png');
+  t.clickText('#fitBtns', 'Straighten');
+  P = t.S().prims;
+  ok(P.length === 4 && P.every((p) => p.kind === 'line'), 'rectangle became 4 lines', JSON.stringify(P.map((p) => p.pts)));
+  const corners = {}; P.forEach((p) => p.pts.forEach((q) => { corners[q.join(',')] = 1; }));
+  ok(Object.keys(corners).sort().join(' ') === '-2,0 -2,2 1,0 1,2', 'rectangle corners on the grid and closed', Object.keys(corners).sort().join(' '));
+  // diagonal brace: ends snap to the corners
+  t.strokeWorld(wobble([[-1.9, 0.1], [0.92, 1.93]], 0.05, 24));
+  ok(/straight line/.test(t.text('fitText')), 'brace prompt');
+  // starting another stroke accepts the pending guess
+  t.strokeWorld(wobble([[1, 2], [3, 2]], 0.04, 20));
+  P = t.S().prims;
+  ok(P.length === 5 && JSON.stringify(P[4].pts) === '[[-2,0],[1,2]]', 'pending line accepted by the next stroke, snapped to corners', JSON.stringify(P[4] && P[4].pts));
+  t.clickText('#fitBtns', 'Discard');
+  ok(t.S().prims.length === 5 && t.hidden('fit'), 'discard drops the stroke');
+  // arc
+  const arcPts = []; for (let i = 0; i <= 30; i++) { const a = Math.PI * i / 30; arcPts.push([2 - Math.cos(a) * 1.02 + 0.02 * Math.sin(7 * a), 2 + Math.sin(a) * 0.98]); }
+  t.strokeWorld(arcPts);
+  ok(/arc/.test(t.text('fitText')), 'arc prompt', t.text('fitText'));
+  ok(t.buttons('#fitBtns').join('|') === 'Fit arc|Keep as drawn|Straight line|Circle|Discard', 'arc buttons', t.buttons('#fitBtns'));
+  t.clickText('#fitBtns', 'Fit arc');
+  P = t.S().prims;
+  ok(P.length === 6 && P[5].kind === 'arc' && near(P[5].pts[0][0], 1, 1e-9) && near(P[5].pts[0][1], 2, 1e-9) && near(P[5].pts[P[5].pts.length - 1][0], 3, 1e-9), 'arc from (1,2) to (3,2)', JSON.stringify([P[5].pts[0], P[5].pts[P[5].pts.length - 1], P[5].r]));
+  // free stroke
+  const sPts = []; for (let i = 0; i <= 40; i++) { const u = i / 40; sPts.push([-4 + 1.2 * Math.sin(u * 2 * Math.PI), -0.5 + 3 * u]); }
+  t.strokeWorld(sPts);
+  ok(/Not clearly a line or a circle/.test(t.text('fitText')), 'free prompt', t.text('fitText'));
+  ok(t.buttons('#fitBtns')[0] === 'Keep as drawn' && t.buttons('#fitBtns').indexOf('Straight line') > 0, 'free buttons', t.buttons('#fitBtns'));
+  t.clickText('#fitBtns', 'Keep as drawn');
+  ok(t.S().prims.length === 7 && t.S().prims[6].kind === 'free', 'free stroke kept');
+  t.png('out/10-shapes.png');
+  // a dot is not a stroke
+  t.strokeWorld([[5, 5], [5.02, 5.01]]);
+  ok(t.S().prims.length === 7 && t.hidden('fit'), 'a tap in draw mode adds nothing');
+  // two-finger pinch does not draw and zooms
+  const s1 = t.view().s;
+  t.pinch([150, 300], [250, 300], [100, 300], [300, 300]);
+  ok(t.S().prims.length === 7 && t.hidden('fit') && near(t.view().s, s1 * 2, 0.01), 'pinch zooms x2 and draws nothing', t.view().s + ' vs ' + s1);
+  t.click('#bFit');
+  ok(t.view().s < s1 * 2, 'fit button zooms out');
+  // pan with one finger in support mode adds nothing
+  t.click('#tools button[data-mode="support"]');
+  const ox = t.view().ox; t.drag([200, 200], [260, 240]);
+  ok(near(t.view().ox, ox + 60, 1e-6) && t.S().supports.length === 0, 'one-finger drag pans outside draw mode');
+  // three fingers, then lifting one, keeps the zoom steady
+  t.click('#bFit'); const s3 = t.view().s;
+  t.rawEv('pointerdown', 1, 100, 300); t.rawEv('pointerdown', 2, 200, 300); t.rawEv('pointerdown', 3, 300, 500);
+  t.rawEv('pointerup', 1, 100, 300); t.rawEv('pointermove', 2, 200, 300); t.rawEv('pointermove', 3, 300, 500);
+  ok(near(t.view().s, s3, 1e-6), 'lifting one of three fingers does not jump the zoom', t.view().s + ' vs ' + s3);
+  t.rawEv('pointerup', 2, 200, 300); t.rawEv('pointerup', 3, 300, 500);
+  // a finger whose lift was never reported must not block the next touch
+  t.click('#tools button[data-mode="draw"]');
+  const nP = t.S().prims.length;
+  t.rawEv('pointerdown', 7, 50, 50, { primary: false });      // stale pointer left behind
+  t.strokeWorld(wobble([[-2, -2], [1, -2]], 0.04, 20));
+  ok(!t.hidden('fit') && /straight line/.test(t.text('fitText')), 'a lost finger does not block drawing', t.text('fitText'));
+  t.clickText('#fitBtns', 'Straighten'); ok(t.S().prims.length === nP + 1, 'line added after the lost finger');
+  // pointercancel in the middle of a stroke drops it
+  t.rawEv('pointerdown', 1, 100, 100); t.rawEv('pointermove', 1, 150, 100); t.rawEv('pointermove', 1, 220, 100); t.rawEv('pointercancel', 1, 220, 100);
+  ok(t.hidden('fit') && t.S().prims.length === nP + 1, 'a cancelled stroke adds nothing');
+  ok(t.errors.length === 0, 'no errors in shapes run', t.errors);
+  t.close();
+
+  // ---------- D. ask switch off: straightens at once ----------
+  t = open();
+  await t.wait(120);
+  t.click('#bMenu'); ok(!t.hidden('menu') && !t.hidden('backdrop'), 'menu opens');
+  ok(t.doc.getElementById('preset').options.length === 6 && t.doc.getElementById('preset').value === '0', 'presets listed', t.doc.getElementById('preset').value);
+  const sw = t.doc.getElementById('swAsk'); sw.checked = false; sw.dispatchEvent(new t.win.Event('change', { bubbles: true }));
+  t.click('#menu [data-close]');
+  t.strokeWorld(wobble([[0, 0], [0.05, 2.96]], 0.05, 24));
+  ok(t.hidden('fit') && t.S().prims.length === 1 && JSON.stringify(t.S().prims[0].pts) === '[[0,0],[0,3]]', 'with asking off the line is straightened at once', JSON.stringify(t.S().prims));
+  ok(!t.hidden('toast') && !t.doc.getElementById('toastBtn').hidden && t.text('toastBtn') === 'Undo', 'toast offers undo');
+  t.click('#toastBtn'); ok(t.S().prims.length === 0, 'toast undo works');
+  t.close();
+
+  // ---------- E. messages when something is missing ----------
+  t = open();
+  await t.wait(120);
+  t.click('#bSolve'); ok(/Draw a structure first/.test(t.text('toastText')) && t.ui().mode === 'draw', 'solve on empty explains', t.text('toastText'));
+  t.strokeWorld(wobble([[0, 0], [4, 0]], 0.05, 24)); t.click('#bSolve');
+  ok(t.S().prims.length === 1 && /Add at least one support/.test(t.text('toastText')), 'solve accepts pending and asks for a support', t.text('toastText'));
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="pin"]'); t.tapWorld([0, 0]); t.click('#bSolve');
+  ok(/Add a load/.test(t.text('toastText')), 'asks for a load', t.text('toastText'));
+  t.click('#tools button[data-mode="load"]'); t.tapWorld([2, 0]);
+  ok(t.S().ploads.length === 1 && t.S().ploads[0].x === 2, 'load at midspan');
+  t.click('#bSolve');
+  ok(/slide or spin/.test(t.text('toastText')) && t.ui().mode !== 'result', 'unstable structure explained', t.text('toastText'));
+  t.png('out/11-unstable.png');
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="rollerY"]'); t.tapWorld([4, 0]); t.click('#bSolve');
+  const ss = 10e3 * 64 / (48 * 210e9 * 1943e-8) * 1e3;
+  ok(t.ui().mode === 'result' && near(t.ui().result.maxDisp * 1e3, ss, 0.01), 'simply supported beam PL^3/48EI', t.ui().result && t.ui().result.maxDisp * 1e3 + ' vs ' + ss);
+  await t.wait(900); t.png('out/12-ss-result.png');
+  // changing support type by tapping again
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="clamp"]'); t.tapWorld([0, 0]);
+  ok(t.S().supports.length === 2 && t.S().supports[0].type === 'clamp', 'tap replaces the support type');
+  // moment load and a second component on the same point
+  t.click('#tools button[data-mode="load"]'); t.click('[data-dir="cw"]');
+  ok(t.text('loadUnit') === 'kN·m', 'moment unit', t.text('loadUnit'));
+  t.setInput('loadVal', 4); t.tapWorld([2, 0]);
+  ok(t.S().ploads.length === 1 && t.S().ploads[0].m === -4 && t.S().ploads[0].fy === -10, 'moment added to the same point', JSON.stringify(t.S().ploads));
+  t.click('[data-dir="right"]'); t.setInput('loadVal', ''); t.tapWorld([2, 0]);
+  ok(/above zero/.test(t.text('toastText')) && t.S().ploads[0].fx === 0, 'empty value refused', t.text('toastText'));
+  t.png('out/13-moment.png');
+  // erase a point load
+  t.click('#tools button[data-mode="erase"]'); t.tapWorld([2, 0], [3, -3]);
+  ok(t.S().ploads.length === 0 && t.S().prims.length === 1, 'erase removes the point load, not the beam');
+  ok(t.errors.length === 0, 'no errors in messages run', t.errors);
+  t.close();
+
+  // ---------- F. examples, settings, clear ----------
+  t = open({ dark: true });
+  await t.wait(120);
+  for (const ex of ['cantilever', 'portal', 'ring']) {
+    t.click('#bMenu'); t.click('[data-ex="' + ex + '"]');
+    ok(t.hidden('menu') && t.S().prims.length > 0, ex + ' example loads');
+    t.click('#bSolve'); ok(t.ui().mode === 'result', ex + ' example solves', t.text('toastText'));
+    await t.wait(900); t.png('out/20-' + ex + '-dark.png');
+  }
+  const ring = 20e3 * Math.pow(1.5, 3) / (210e9 * 1943e-8);   // PR^3/EI
+  ok(t.ui().result.maxDisp > 0 && isFinite(t.ui().result.maxDisp), 'ring result finite', t.ui().result.maxDisp);
+  t.click('#bMenu'); t.click('[data-ex="cantilever"]');
+  t.click('#bMenu');
+  const pre = t.doc.getElementById('preset'); pre.value = '3'; pre.dispatchEvent(new t.win.Event('change', { bubbles: true }));
+  ok(t.api().cfg.E === 11 && t.api().cfg.A === 200 && t.api().cfg.I === 6667 && t.doc.getElementById('inE').value === '11', 'timber preset applied', JSON.stringify(t.api().cfg));
+  t.setInput('inI', 13334, 'change');
+  ok(t.api().cfg.I === 13334 && t.doc.getElementById('preset').value === '-1', 'custom section value');
+  t.setInput('inE', -5, 'change');
+  ok(t.api().cfg.E === 11 && t.doc.getElementById('inE').value === '11', 'bad E refused');
+  t.click('#menu [data-close]'); t.click('#bSolve');
+  const timber = 10e3 * 64 / (3 * 11e9 * 13334e-8) * 1e3;
+  ok(near(t.ui().result.maxDisp * 1e3, timber, 0.01), 'result follows the chosen material', t.ui().result.maxDisp * 1e3 + ' vs ' + timber);
+  t.click('#bMenu'); t.click('#bClear');
+  ok(t.S().prims.length === 1 && /again/.test(t.text('bClear')), 'clear asks for a second tap');
+  t.click('#bClear');
+  ok(t.S().prims.length === 0 && t.hidden('menu') && t.ui().mode === 'draw', 'clear empties the sketch');
+  t.click('#bUndo'); ok(t.S().prims.length === 1, 'clear can be undone');
+  // grid size and snap chip
+  t.click('#bMenu'); const sg = t.doc.getElementById('selGrid'); sg.value = '0.25'; sg.dispatchEvent(new t.win.Event('change', { bubbles: true })); t.click('#menu [data-close]');
+  ok(/0\.25 m/.test(t.text('tSnap')), 'grid chip shows the size', t.text('tSnap'));
+  t.click('#tSnap'); ok(t.api().cfg.gridSnap === false && !t.doc.getElementById('tSnap').classList.contains('on'), 'snap chip toggles');
+  ok(t.errors.length === 0, 'no errors in examples run', t.errors);
+  t.close();
+
+  // ---------- G. narrow and wide screens, different pixel ratios ----------
+  for (const o of [{ w: 320, h: 420, dpr: 3 }, { w: 844, h: 300, dpr: 1 }, { w: 1024, h: 700, dpr: 1.5 }]) {
+    t = open(o); await t.wait(120);
+    t.click('#bMenu'); t.click('[data-ex="portal"]'); t.click('#bSolve');
+    ok(t.ui().mode === 'result' && t.errors.length === 0, 'portal on ' + o.w + 'x' + o.h, t.errors);
+    const b = t.w2s([0, 0]), c = t.w2s([5, 3]);
+    ok(b[0] > 20 && c[0] < o.w - 20 && c[1] > 20 && b[1] < o.h - 20, 'portal fits on ' + o.w + 'x' + o.h, JSON.stringify([b, c]));
+    await t.wait(800); t.png('out/30-portal-' + o.w + '.png');
+    t.close();
+  }
+
+  // ---------- H. fixes after the independent review ----------
+  t = open(); await t.wait(120);
+  // a prompt stays open through a pinch and a tap, and is only taken when the next stroke is really drawn
+  t.strokeWorld(wobble([[0.05, 0.04], [3.96, -0.05]], 0.07, 30));
+  ok(!t.hidden('fit') && t.S().prims.length === 0, 'H prompt open, nothing added');
+  ok(!t.doc.getElementById('bUndo').disabled && t.doc.getElementById('bRedo').disabled, 'H undo is live while a prompt is open');
+  t.pinch([150, 200], [250, 200], [120, 200], [280, 200]);
+  ok(!t.hidden('fit') && t.S().prims.length === 0 && !!t.ui().pending, 'H a pinch does not accept the proposal');
+  t.tapScreen(60, 60);
+  ok(!t.hidden('fit') && t.S().prims.length === 0 && !!t.ui().pending, 'H a tap does not accept the proposal');
+  t.click('#bFit');
+  t.click('#bUndo');
+  ok(t.hidden('fit') && t.S().prims.length === 0 && !t.ui().pending, 'H undo with a prompt open only drops the stroke');
+  ok(t.doc.getElementById('bUndo').disabled, 'H nothing left to undo');
+  // card moves away from a stroke drawn low on the screen
+  const lowY = t.H ? t.H : 600;
+  t.strokeScreen([[60, 80], [120, 82], [200, 79], [300, 81]]);
+  ok(!t.doc.getElementById('fit').classList.contains('top'), 'H card at the bottom for a stroke near the top');
+  t.clickText('#fitBtns', 'Discard');
+  const cvH = t.doc.getElementById('cv').getBoundingClientRect().height || 500;
+  t.strokeScreen([[60, cvH - 60], [120, cvH - 62], [200, cvH - 59], [300, cvH - 61]]);
+  ok(t.doc.getElementById('fit').classList.contains('top'), 'H card at the top for a stroke near the bottom');
+  t.clickText('#fitBtns', 'Discard');
+  ok(t.S().prims.length === 0, 'H still empty');
+  // picking grid points along a member
+  t.strokeWorld(wobble([[0.03, 0.02], [3.98, -0.03]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  t.click('#bFit');
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="pin"]');
+  t.tapWorld([0, 0]);
+  t.click('[data-sup="rollerY"]'); t.tapWorld([4, 0]);
+  t.click('#tools button[data-mode="load"]');
+  t.tapWorld([1.52, 0.03]);
+  ok(t.S().ploads.length === 1 && near(t.S().ploads[0].x, 1.5, 1e-9) && t.S().ploads[0].y === 0, 'H load lands on the 1.5 m grid point', JSON.stringify(t.S().ploads));
+  t.tapWorld([0.46, -0.02]);
+  ok(t.S().ploads.length === 2 && near(t.S().ploads[1].x, 0.5, 1e-9), 'H load lands on the 0.5 m grid point, not the end', JSON.stringify(t.S().ploads));
+  t.click('#bUndo'); t.click('#bUndo');
+  t.tapWorld([2, 0]);
+  // result follows a material change made while it is showing
+  t.click('#bSolve');
+  const d1 = t.ui().result.maxDisp, ssb = 10e3 * 64 / (48 * 210e9 * 1943e-8) * 1e3;
+  ok(near(d1 * 1e3, ssb, 0.01), 'H simply supported beam matches PL3/48EI', d1 * 1e3 + ' vs ' + ssb);
+  t.click('#bMenu'); t.setInput('inI', 3886, 'change');
+  ok(t.ui().mode === 'result' && near(t.ui().result.maxDisp, d1 / 2, 1e-9), 'H doubling I halves the shown result at once', t.ui().result.maxDisp + ' vs ' + d1 / 2);
+  ok(t.ui().result.I === 3886, 'H the result remembers the section it used');
+  t.setInput('inI', 1943, 'change'); t.click('#menu [data-close]');
+  // a member drawn twice is not added twice
+  t.click('#tools button[data-mode="draw"]');
+  const n0 = t.S().prims.length;
+  t.strokeWorld(wobble([[0.04, 0.03], [3.97, 0.02]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  ok(t.S().prims.length === n0 && /already there/.test(t.text('toastText')), 'H the same member drawn again is not added', t.S().prims.length + ' ' + t.text('toastText'));
+  // an overlapping longer member does not double the stiffness where it does not overlap
+  t.strokeWorld(wobble([[2.02, 0.02], [5.97, -0.02]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  ok(t.S().prims.length === n0 + 1, 'H overlapping member added');
+  t.click('#bSolve');
+  ok(t.ui().mode === 'result' && t.errors.length === 0, 'H overlapping members solve');
+  t.click('#tools button[data-mode="draw"]'); t.click('#bUndo');
+  // a tiny stroke with the grid on is explained
+  t.strokeWorld([[1.02, 1.02], [1.06, 1.05], [1.1, 1.08], [1.14, 1.1]]);
+  ok(t.S().prims.length === n0 && t.hidden('fit'), 'H a stroke shorter than half a grid square adds nothing', t.text('toastText'));
+  // a second finger late in a stroke is ignored, the stroke carries on
+  const A = t.w2s([0, 2]), B = t.w2s([4, 2]);
+  t.rawEv('pointerdown', 1, A[0], A[1]);
+  for (let i = 1; i <= 10; i++) t.rawEv('pointermove', 1, A[0] + (B[0] - A[0]) * i / 20, A[1]);
+  t.rawEv('pointerdown', 2, A[0] + 30, A[1] + 120, { primary: false });
+  t.rawEv('pointermove', 2, A[0] + 34, A[1] + 122, { primary: false });
+  for (let i = 11; i <= 20; i++) t.rawEv('pointermove', 1, A[0] + (B[0] - A[0]) * i / 20, A[1]);
+  t.rawEv('pointerup', 2, A[0] + 34, A[1] + 122, { primary: false });
+  t.rawEv('pointerup', 1, B[0], B[1]);
+  ok(!t.hidden('fit') && /straight line \(4 m\)/.test(t.text('fitText')), 'H a resting second finger does not break a stroke', t.text('fitText'));
+  t.clickText('#fitBtns', 'Straighten');
+  ok(t.S().prims.length === n0 + 1, 'H that stroke was added');
+  // a second finger straight after touching down still starts a pinch
+  t.pinch([150, 200], [250, 200], [130, 200], [270, 200]);
+  ok(t.S().prims.length === n0 + 1 && t.hidden('fit'), 'H two fingers down together still zoom');
+  // a load that keeps its flipped side when only the value changes
+  t.click('#tools button[data-mode="load"]'); t.click('[data-kind="surface"]'); t.click('[data-dir="normal"]');
+  t.tapWorld([2, 2]); t.tapWorld([2, 2]);
+  const w1 = t.S().dloads[0].w;
+  t.setInput('loadVal', 7); t.tapWorld([2, 2]);
+  ok(w1 < 0 && t.S().dloads.length === 1 && t.S().dloads[0].w === -7, 'H changing the value keeps the flipped side', JSON.stringify(t.S().dloads));
+  ok(t.errors.length === 0, 'H no errors', t.errors);
+  t.close();
+  // examples can be undone from the message
+  t = open(); await t.wait(120);
+  t.click('#bMenu'); t.click('[data-ex="portal"]');
+  ok(!t.doc.getElementById('toastBtn').hidden && t.text('toastBtn') === 'Undo', 'H example message offers Undo');
+  t.click('#toastBtn');
+  ok(t.S().prims.length === 0, 'H Undo on the message removes the example');
+  // an unstable sketch and a floating piece get their own messages
+  t.strokeWorld(wobble([[0.03, 0.02], [3.98, -0.03]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="pin"]'); t.tapWorld([0, 0]);
+  t.click('#tools button[data-mode="load"]'); t.tapWorld([4, 0]);
+  t.click('#bSolve');
+  ok(t.ui().mode !== 'result' && /mechanism|move freely|not held|unstable|support/i.test(t.text('toastText')), 'H one pin alone is reported as not held', t.text('toastText'));
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="clamp"]'); t.tapWorld([0, 0]);
+  t.click('#tools button[data-mode="draw"]');
+  t.strokeWorld(wobble([[0.03, 2.02], [3.98, 1.97]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  t.click('#bSolve');
+  ok(t.ui().mode !== 'result' && /not joined/.test(t.text('toastText')), 'H a loose second piece is named', t.text('toastText'));
+  ok(t.errors.length === 0, 'H no errors (2)', t.errors);
+  t.close();
+  console.log(pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log('TEST CRASH', e); process.exit(2); });

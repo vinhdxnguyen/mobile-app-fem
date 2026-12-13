@@ -1,1 +1,50 @@
-# mobile-app-fem
+# FEM Sketch
+
+A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one.
+
+It is one web page with no server behind it. Sketches are kept on the device that drew them and are sent nowhere.
+
+## Open the app
+
+`https://vinhdxnguyen.github.io/mobile-app-fem/`
+
+That link runs the app in any phone or computer browser, once GitHub Pages is switched on for this repository. This repository page shows only the files, not the running app.
+
+Anyone who has the link can open the app. Each person's sketches stay on their own phone. Nobody sees anyone else's.
+
+## Save it on a phone and use it offline
+
+- **iPhone or iPad:** open the link in Safari, tap **Share**, then **Add to Home Screen**. Open the app once from its new icon while you still have a connection.
+- **Android:** open the link in Chrome, open the menu, then **Install app** or **Add to Home screen**.
+
+In the app, the menu has a box called **Use it offline** that says whether a copy has been saved on that device.
+
+Status: the saving logic was checked in an automated test, but the app has not yet been opened on a real phone, so treat offline use as untested until you have tried it once in flight mode.
+
+## How to use it
+
+1. **Draw:** drag a finger to draw a member. The app offers to straighten a rough line, fit a rough circle or arc, or square up a shape with straight sides. Ends snap to the grid and to nearby ends and members. Two fingers zoom and move the view.
+2. **Support:** pick a type, then tap a point on the structure. *Fixed (pin)* holds the point but lets it rotate. *Clamp* also stops rotation. *Roller* holds it vertically only, *Side roller* horizontally only.
+3. **Load:** tap a point for a point load (kN) or a moment (kN·m). Choose *Surface*, then tap a member, for a load spread evenly along it (kN/m). Tap the same member again to flip a load that acts square to it.
+4. **Solve:** shows the original shape in grey and the deformed shape in colour, the largest displacement, and the support reactions under **Details**. Tap the deformed shape to read the displacement at that point.
+
+Undo, redo, three examples and the material settings are in the top bar and the menu.
+
+## What the model assumes
+
+- Every line, arc and circle is a beam that can stretch and bend (a 2D frame). Curves are made of short straight pieces. Pieces are joined rigidly wherever they touch or cross.
+- One material and one cross-section for all members. The default is steel, E = 210 GPa, with a section like an IPE 200 (A = 28.5 cm², I = 1943 cm⁴). The menu has a few other presets and takes your own values.
+- Lengths in metres, loads in kN, kN/m and kN·m, displacements in mm.
+- Small displacements and elastic material. Shear deformation, buckling and self-weight are not included.
+- The deformed shape is drawn enlarged so it can be seen. The scale is shown and can be changed.
+
+It is a sketching and learning tool. Check anything that matters with your usual design software.
+
+## Files
+
+- `index.html`: the whole app.
+- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
+- `source/src/`: the code the app is built from.
+- `source/build/`: the build script and the automated tests.
+
+The six files of the app stay together at the top level of the repository, because GitHub Pages serves the site from there. A change pushed to the `main` branch is published again by GitHub, which can take a few minutes. A phone that has saved the app loads the new version the next time it is opened with a connection.

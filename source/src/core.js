@@ -1,0 +1,553 @@
+/* FEM Sketch core: shape fitting, meshing and a 2D frame solver.
+   Pure functions, no DOM. Units inside solve(): metres, newtons, pascals. */
+var FEM = (function () {
+  'use strict';
+  var hyp = Math.hypot, PI = Math.PI;
+
+  function dist(a, b) { return hyp(a[0] - b[0], a[1] - b[1]); }
+  function pathLen(P) { var s = 0; for (var i = 1; i < P.length; i++) s += dist(P[i], P[i - 1]); return s; }
+
+  /* Evenly spaced copy of a stroke, so slow parts of a finger stroke don't outweigh fast parts. */
+  function resample(P, n) {
+    var L = pathLen(P);
+    if (P.length < 2 || !(L > 0)) return P.map(function (p) { return [p[0], p[1]]; });
+    var step = L / (n - 1), out = [[P[0][0], P[0][1]]], d = 0, prev = [P[0][0], P[0][1]];
+    for (var i = 1; i < P.length; i++) {
+      var cur = P[i], seg = dist(prev, cur);
+      while (seg > 0 && d + seg >= step && out.length < n - 1) {
+        var t = (step - d) / seg;
+        prev = [prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t];
+        out.push([prev[0], prev[1]]);
+        seg = dist(prev, cur); d = 0;
+      }
+      d += seg; prev = [cur[0], cur[1]];
+    }
+    out.push([P[P.length - 1][0], P[P.length - 1][1]]);
+    return out;
+  }
+
+  /* Ramer-Douglas-Peucker simplification. */
+  function rdp(P, eps) {
+    var n = P.length;
+    if (n < 3) return P.map(function (p) { return [p[0], p[1]]; });
+    var keep = new Uint8Array(n); keep[0] = 1; keep[n - 1] = 1;
+    var stack = [[0, n - 1]];
+    while (stack.length) {
+      var se = stack.pop(), s = se[0], e = se[1], a = P[s], b = P[e];
+      var dx = b[0] - a[0], dy = b[1] - a[1], L = hyp(dx, dy), md = -1, mi = -1;
+      for (var i = s + 1; i < e; i++) {
+        var d = L > 0 ? Math.abs((P[i][0] - a[0]) * dy - (P[i][1] - a[1]) * dx) / L : dist(P[i], a);
+        if (d > md) { md = d; mi = i; }
+      }
+      if (md > eps && mi > 0) { keep[mi] = 1; stack.push([s, mi]); stack.push([mi, e]); }
+    }
+    var out = [];
+    for (var k = 0; k < n; k++) if (keep[k]) out.push([P[k][0], P[k][1]]);
+    return out;
+  }
+
+  /* Best straight line through points (total least squares). */
+  function fitLine(P) {
+    var n = P.length, mx = 0, my = 0, i;
+    for (i = 0; i < n; i++) { mx += P[i][0]; my += P[i][1]; }
+    mx /= n; my /= n;
+    var sxx = 0, sxy = 0, syy = 0;
+    for (i = 0; i < n; i++) { var dx = P[i][0] - mx, dy = P[i][1] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+    var th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(th), uy = Math.sin(th);
+    var tmin = Infinity, tmax = -Infinity, dev = 0, sq = 0;
+    for (i = 0; i < n; i++) {
+      var ex = P[i][0] - mx, ey = P[i][1] - my, t = ex * ux + ey * uy, d = Math.abs(-ex * uy + ey * ux);
+      sq += d * d;
+      if (d > dev) dev = d; if (t < tmin) tmin = t; if (t > tmax) tmax = t;
+    }
+    var t0 = (P[0][0] - mx) * ux + (P[0][1] - my) * uy, t1 = (P[n - 1][0] - mx) * ux + (P[n - 1][1] - my) * uy;
+    var ta = t1 >= t0 ? tmin : tmax, tb = t1 >= t0 ? tmax : tmin;
+    return { a: [mx + ta * ux, my + ta * uy], b: [mx + tb * ux, my + tb * uy], dev: dev, rms: Math.sqrt(sq / n), len: Math.abs(tb - ta) };
+  }
+
+  /* Best circle through points (algebraic least squares), with how far round the stroke goes. */
+  function fitCircle(P) {
+    var n = P.length, mx = 0, my = 0, i;
+    if (n < 3) return null;
+    for (i = 0; i < n; i++) { mx += P[i][0]; my += P[i][1]; }
+    mx /= n; my /= n;
+    var Suu = 0, Suv = 0, Svv = 0, Suuu = 0, Svvv = 0, Suvv = 0, Svuu = 0;
+    for (i = 0; i < n; i++) {
+      var u = P[i][0] - mx, v = P[i][1] - my;
+      Suu += u * u; Suv += u * v; Svv += v * v; Suuu += u * u * u; Svvv += v * v * v; Suvv += u * v * v; Svuu += v * u * u;
+    }
+    var det = Suu * Svv - Suv * Suv;
+    if (!(Math.abs(det) > 1e-12 * (Suu + Svv) * (Suu + Svv))) return null;
+    var b1 = 0.5 * (Suuu + Suvv), b2 = 0.5 * (Svvv + Svuu);
+    var uc = (b1 * Svv - b2 * Suv) / det, vc = (Suu * b2 - Suv * b1) / det;
+    var r = Math.sqrt(uc * uc + vc * vc + (Suu + Svv) / n), cx = mx + uc, cy = my + vc;
+    var ss = 0, acc = 0, amin = 0, amax = 0, prev = null;
+    for (i = 0; i < n; i++) {
+      var dx = P[i][0] - cx, dy = P[i][1] - cy, dr = hyp(dx, dy) - r; ss += dr * dr;
+      var a = Math.atan2(dy, dx);
+      if (prev !== null) {
+        var da = a - prev; while (da > PI) da -= 2 * PI; while (da < -PI) da += 2 * PI;
+        acc += da; if (acc < amin) amin = acc; if (acc > amax) amax = acc;
+      }
+      prev = a;
+    }
+    return { cx: cx, cy: cy, r: r, rms: Math.sqrt(ss / n), sweep: acc, coverage: amax - amin };
+  }
+
+  function circlePts(c, r, n, phase) {
+    var out = [], p0 = phase || 0;
+    for (var i = 0; i < n; i++) { var a = p0 + 2 * PI * i / n; out.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]); }
+    return out;
+  }
+
+  /* Circular arc from A to B that turns through `sweep` radians (positive = anticlockwise). */
+  function arcThrough(A, B, sweep) {
+    var dx = B[0] - A[0], dy = B[1] - A[1], c = hyp(dx, dy);
+    var lim = 1.9 * PI; if (sweep > lim) sweep = lim; if (sweep < -lim) sweep = -lim;
+    if (!(c > 0) || Math.abs(sweep) < 1e-3) return null;
+    var h = (c / 2) / Math.tan(sweep / 2);
+    var cx = (A[0] + B[0]) / 2 + (-dy / c) * h, cy = (A[1] + B[1]) / 2 + (dx / c) * h;
+    var r = hyp(A[0] - cx, A[1] - cy), a0 = Math.atan2(A[1] - cy, A[0] - cx);
+    var n = Math.max(4, Math.ceil(Math.abs(sweep) / (2 * PI / 64))), pts = [];
+    for (var i = 0; i <= n; i++) { var a = a0 + sweep * i / n; pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+    pts[0] = [A[0], A[1]]; pts[n] = [B[0], B[1]];
+    return { c: [cx, cy], r: r, pts: pts };
+  }
+
+  /* Decide what a finger stroke looks like. P in any length unit, px = that unit per screen pixel. */
+  function recognize(P, px) {
+    var n = P.length, Lp = pathLen(P);
+    var out = { guess: 'free', pathLen: Lp, line: null, circle: null, arc: null, poly: null, free: null };
+    if (n < 2 || !(Lp > 0)) return out;
+    var R = resample(P, 64), chord = dist(P[0], P[n - 1]);
+    var ln = fitLine(R);
+    if (ln.len > 0) out.line = { a: ln.a, b: ln.b };
+    var isLine = ln.len > 0 && ln.dev <= Math.max(0.10 * ln.len, 4 * px) && ln.len >= 0.75 * Lp;
+    var c = fitCircle(R), isCircle = false, isArc = false;
+    if (c && isFinite(c.r) && c.r >= 8 * px && c.r <= 50 * Lp) {
+      var rel = c.rms / c.r;
+      if (rel <= 0.30) out.circle = { c: [c.cx, c.cy], r: c.r };
+      if (c.coverage >= 0.25 * PI && c.coverage < 1.9 * PI && rel <= 0.12) {
+        var a0 = Math.atan2(R[0][1] - c.cy, R[0][0] - c.cx), a1 = a0 + c.sweep;
+        out.arc = {
+          a: [c.cx + c.r * Math.cos(a0), c.cy + c.r * Math.sin(a0)],
+          b: [c.cx + c.r * Math.cos(a1), c.cy + c.r * Math.sin(a1)], sweep: c.sweep
+        };
+      }
+    }
+    var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity, i;
+    for (i = 0; i < n; i++) {
+      if (P[i][0] < minx) minx = P[i][0]; if (P[i][0] > maxx) maxx = P[i][0];
+      if (P[i][1] < miny) miny = P[i][1]; if (P[i][1] > maxy) maxy = P[i][1];
+    }
+    var diag = hyp(maxx - minx, maxy - miny);
+    if (!out.circle && diag > 16 * px) out.circle = { c: [(minx + maxx) / 2, (miny + maxy) / 2], r: (maxx - minx + maxy - miny) / 4 };
+    var gap = Math.max(14 * px, 0.12 * diag), isClosed = chord <= gap && Lp > 4 * chord;
+    if (c && out.circle && isFinite(c.r) && c.r >= 8 * px && c.r <= 50 * Lp) {
+      var rel2 = c.rms / c.r;
+      if ((c.coverage >= 1.7 * PI || (isClosed && c.coverage >= 1.4 * PI)) && rel2 <= 0.22) isCircle = true;
+      else if (out.arc && c.coverage >= 0.35 * PI && rel2 <= 0.07) isArc = true;
+    }
+
+    /* as drawn: a light clean-up only */
+    var eps = 1.5 * px, F = rdp(P, eps);
+    while (F.length > 60) { eps *= 1.5; F = rdp(P, eps); }
+    var closed = isClosed && F.length >= 4;
+    if (closed) {
+      if (dist(F[0], F[F.length - 1]) <= gap) F = F.slice(0, F.length - 1);
+      if (F.length < 3) closed = false;
+    }
+    if (F.length >= 2 && Lp > 6 * px) out.free = { pts: F, closed: closed };
+
+    /* a few straight sides drawn in one go (an L, a portal, a rectangle) */
+    var C = rdp(R, Math.max(0.05 * diag, 6 * px)), cClosed = isClosed && C.length >= 4, isPoly = false, sides = 0, polyRms = Infinity;
+    if (cClosed && dist(C[0], C[C.length - 1]) <= gap) C = C.slice(0, C.length - 1);
+    if (cClosed && C.length < 3) cClosed = false;
+    /* drop vertices that sit on a straight run (the simplifier can leave one mid-side) */
+    var ce = 0.7 * Math.max(0.05 * diag, 6 * px), again = true;
+    while (again && C.length > (cClosed ? 3 : 2)) {
+      again = false;
+      for (var vi = cClosed ? 0 : 1; vi < (cClosed ? C.length : C.length - 1); vi++) {
+        var pa = C[(vi - 1 + C.length) % C.length], pb = C[(vi + 1) % C.length], pv = C[vi];
+        var ex = pb[0] - pa[0], ey = pb[1] - pa[1], el2 = ex * ex + ey * ey;
+        var tt = el2 > 0 ? ((pv[0] - pa[0]) * ex + (pv[1] - pa[1]) * ey) / el2 : 0;
+        if (tt > 0 && tt < 1 && hyp(pv[0] - pa[0] - tt * ex, pv[1] - pa[1] - tt * ey) <= ce) { C.splice(vi, 1); again = true; break; }
+      }
+    }
+    sides = cClosed ? C.length : C.length - 1;
+    if (sides >= 2 && sides <= 6) {
+      var minSide = Infinity, ssq = 0, m = cClosed ? C.length : C.length - 1, k;
+      for (k = 0; k < m; k++) minSide = Math.min(minSide, dist(C[k], C[(k + 1) % C.length]));
+      for (i = 0; i < R.length; i++) {
+        var best = Infinity;
+        for (k = 0; k < m; k++) {
+          var a = C[k], b = C[(k + 1) % C.length], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+          var t = L2 > 0 ? ((R[i][0] - a[0]) * dx + (R[i][1] - a[1]) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          var d = hyp(R[i][0] - a[0] - t * dx, R[i][1] - a[1] - t * dy); if (d < best) best = d;
+        }
+        ssq += best * best;
+      }
+      polyRms = Math.sqrt(ssq / R.length);
+      if (polyRms <= Math.max(0.018 * diag, 3 * px) && minSide >= 10 * px) { isPoly = true; out.poly = { pts: C, closed: cClosed }; }
+    }
+    var relc = c && c.r > 0 ? c.rms / c.r : 1;
+    if (isCircle && isPoly && cClosed && sides <= 6 && relc > 0.04) isCircle = false;   // corners, not a round shape
+    if (isArc && isPoly && !cClosed && sides <= 3 && c && polyRms < 0.5 * c.rms) isArc = false;   // a sharp bend, not a curve
+    if (isLine && isPoly && !cClosed && sides === 2 && polyRms < 0.3 * ln.rms && ln.dev > Math.max(0.05 * ln.len, 6 * px)) isLine = false;   // a shallow roof
+    out.guess = isLine ? 'line' : isCircle ? 'circle' : isArc ? 'arc' : isPoly ? 'poly' : 'free';
+    return out;
+  }
+
+  /* ---------- geometry to segments ---------- */
+  function buildSegs(prims) {
+    var segs = [], minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity, i, j;
+    for (i = 0; i < prims.length; i++) {
+      var Q = prims[i].pts;
+      for (j = 0; j < Q.length; j++) {
+        if (Q[j][0] < minx) minx = Q[j][0]; if (Q[j][0] > maxx) maxx = Q[j][0];
+        if (Q[j][1] < miny) miny = Q[j][1]; if (Q[j][1] > maxy) maxy = Q[j][1];
+      }
+    }
+    var diag = isFinite(minx) ? hyp(maxx - minx, maxy - miny) : 1;
+    if (!(diag > 0)) diag = 1;
+    var tol = diag * 1e-5;
+    for (i = 0; i < prims.length; i++) {
+      var pr = prims[i], P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, plen = 0;
+      for (j = 0; j < m; j++) plen += dist(P[j], P[(j + 1) % n]);
+      for (j = 0; j < m; j++) {
+        var a = P[j], b = P[(j + 1) % n], L = dist(a, b);
+        if (L <= 3 * tol) continue;
+        segs.push({ a: a, b: b, L: L, prim: pr.id, kind: pr.kind, i: j, m: m, closed: !!pr.closed, plen: plen, splits: [] });
+      }
+    }
+    return { segs: segs, tol: tol, diag: diag };
+  }
+
+  /* Find where segments meet or cross. Records split positions on each segment, returns the points. */
+  function crossAll(segs, tol) {
+    var out = [], n = segs.length;
+    for (var i = 0; i < n; i++) {
+      var s1 = segs[i], ax = s1.a[0], ay = s1.a[1], rx = s1.b[0] - ax, ry = s1.b[1] - ay;
+      var x1a = Math.min(ax, s1.b[0]) - tol, x1b = Math.max(ax, s1.b[0]) + tol, y1a = Math.min(ay, s1.b[1]) - tol, y1b = Math.max(ay, s1.b[1]) + tol;
+      for (var j = i + 1; j < n; j++) {
+        var s2 = segs[j];
+        if (s1.prim === s2.prim) {
+          var di = Math.abs(s1.i - s2.i);
+          if (di === 1 || (s1.closed && di === s1.m - 1)) continue;
+        }
+        var cx = s2.a[0], cy = s2.a[1], ex = s2.b[0], ey = s2.b[1];
+        if (Math.max(cx, ex) < x1a || Math.min(cx, ex) > x1b || Math.max(cy, ey) < y1a || Math.min(cy, ey) > y1b) continue;
+        var sx = ex - cx, sy = ey - cy, den = rx * sy - ry * sx, qx = cx - ax, qy = cy - ay;
+        if (Math.abs(den) > 1e-9 * s1.L * s2.L) {
+          var t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den, tt = tol / s1.L, tu = tol / s2.L;
+          if (t < -tt || t > 1 + tt || u < -tu || u > 1 + tu) continue;
+          t = t < 0 ? 0 : t > 1 ? 1 : t; u = u < 0 ? 0 : u > 1 ? 1 : u;
+          s1.splits.push(t); s2.splits.push(u); out.push([ax + t * rx, ay + t * ry]);
+        } else {
+          if (Math.abs(qx * ry - qy * rx) / s1.L > tol) continue;           // parallel, apart
+          var L1 = s1.L * s1.L, L2 = s2.L * s2.L, e1 = tol / s1.L, e2 = tol / s2.L;
+          var t0 = (qx * rx + qy * ry) / L1, t1 = ((qx + sx) * rx + (qy + sy) * ry) / L1;
+          if (t0 > e1 && t0 < 1 - e1) { s1.splits.push(t0); out.push([cx, cy]); }
+          if (t1 > e1 && t1 < 1 - e1) { s1.splits.push(t1); out.push([ex, ey]); }
+          var u0 = (-qx * sx - qy * sy) / L2, u1 = ((rx - qx) * sx + (ry - qy) * sy) / L2;
+          if (u0 > e2 && u0 < 1 - e2) { s2.splits.push(u0); out.push([ax, ay]); }
+          if (u1 > e2 && u1 < 1 - e2) { s2.splits.push(u1); out.push([s1.b[0], s1.b[1]]); }
+        }
+      }
+    }
+    return out;
+  }
+
+  /* Points where separate pieces of the sketch touch or cross (used for snapping and node dots). */
+  function junctions(prims) {
+    var G = buildSegs(prims), J = crossAll(G.segs, G.tol), out = [], seen = {};
+    for (var i = 0; i < J.length; i++) {
+      var k = Math.round(J[i][0] / (G.tol * 4)) + ',' + Math.round(J[i][1] / (G.tol * 4));
+      if (!seen[k]) { seen[k] = 1; out.push(J[i]); }
+    }
+    return out;
+  }
+
+  /* ---------- mesh ---------- */
+  function buildMesh(model) {
+    var G = buildSegs(model.prims), segs = G.segs, tol = G.tol, mt = 30 * tol, tolA = 20 * tol;
+    crossAll(segs, tol);
+    function attach(x, y) {
+      for (var i = 0; i < segs.length; i++) {
+        var s = segs[i], rx = s.b[0] - s.a[0], ry = s.b[1] - s.a[1];
+        var t = ((x - s.a[0]) * rx + (y - s.a[1]) * ry) / (s.L * s.L);
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        if (hyp(x - (s.a[0] + t * rx), y - (s.a[1] + t * ry)) <= tolA) s.splits.push(t);
+      }
+    }
+    var k;
+    for (k = 0; k < model.supports.length; k++) attach(model.supports[k].x, model.supports[k].y);
+    for (k = 0; k < model.ploads.length; k++) attach(model.ploads[k].x, model.ploads[k].y);
+
+    var nodes = [], cell = mt * 2, hash = new Map();
+    function getNode(x, y) {
+      var ix = Math.floor(x / cell), iy = Math.floor(y / cell);
+      for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) {
+        var arr = hash.get((ix + dx) + ',' + (iy + dy));
+        if (arr) for (var q = 0; q < arr.length; q++) { var nd = nodes[arr[q]]; if (hyp(nd.x - x, nd.y - y) <= mt) return arr[q]; }
+      }
+      var id = nodes.length; nodes.push({ x: x, y: y });
+      var kk = ix + ',' + iy, a = hash.get(kk); if (!a) { a = []; hash.set(kk, a); } a.push(id);
+      return id;
+    }
+    var elems = [], seen = new Map();
+    function addElem(a, b, prim) {
+      var na = nodes[a], nb = nodes[b], L = hyp(nb.x - na.x, nb.y - na.y);
+      var key = a < b ? a + '_' + b : b + '_' + a, dup = seen.has(key); seen.set(key, 1);
+      elems.push({ a: a, b: b, L: L, c: (nb.x - na.x) / L, s: (nb.y - na.y) / L, prim: prim, dup: dup, p: 0, q: 0 });
+    }
+    for (var si = 0; si < segs.length; si++) {
+      var s = segs[si], ts = s.splits.slice().sort(function (x, y) { return x - y; }), u = [0], e = mt / s.L;
+      for (k = 0; k < ts.length; k++) if (ts[k] > u[u.length - 1] + e && ts[k] < 1 - e) u.push(ts[k]);
+      u.push(1);
+      var hmax = s.kind === 'line' || s.kind === 'free' ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
+      for (k = 0; k < u.length - 1; k++) {
+        var t0 = u[k], t1 = u[k + 1], len = (t1 - t0) * s.L;
+        var nsub = isFinite(hmax) && hmax > 0 ? Math.max(1, Math.ceil(len / hmax - 1e-6)) : 1;
+        var prev = getNode(s.a[0] + (s.b[0] - s.a[0]) * t0, s.a[1] + (s.b[1] - s.a[1]) * t0);
+        for (var q = 1; q <= nsub; q++) {
+          var t = q === nsub ? t1 : t0 + (t1 - t0) * q / nsub;
+          var nd = getNode(s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t);
+          if (nd !== prev) addElem(prev, nd, s.prim);
+          prev = nd;
+        }
+      }
+    }
+    function find(x, y) {
+      var best = -1, bd = tolA + mt;
+      for (var i = 0; i < nodes.length; i++) { var d = hyp(nodes[i].x - x, nodes[i].y - y); if (d <= bd) { bd = d; best = i; } }
+      return best;
+    }
+    return { nodes: nodes, elems: elems, tol: tol, diag: G.diag, find: find };
+  }
+
+  /* Reverse Cuthill-McKee node order, to keep the stiffness matrix narrow. */
+  function rcmOrder(N, elems) {
+    var adj = [], i;
+    for (i = 0; i < N; i++) adj.push([]);
+    for (i = 0; i < elems.length; i++) { if (elems[i].dup) continue; adj[elems[i].a].push(elems[i].b); adj[elems[i].b].push(elems[i].a); }
+    var deg = adj.map(function (a) { return a.length; }), vis = new Uint8Array(N), order = [], cand = [];
+    for (i = 0; i < N; i++) cand.push(i);
+    cand.sort(function (x, y) { return deg[x] - deg[y]; });
+    function byDeg(x, y) { return deg[x] - deg[y]; }
+    for (var ci = 0; ci < N; ci++) {
+      var st = cand[ci]; if (vis[st]) continue;
+      var q = [st], head = 0; vis[st] = 1;
+      while (head < q.length) {
+        var v = q[head++]; order.push(v);
+        var nb = adj[v].slice().sort(byDeg);
+        for (var k = 0; k < nb.length; k++) if (!vis[nb[k]]) { vis[nb[k]] = 1; q.push(nb[k]); }
+      }
+    }
+    return order.reverse();
+  }
+
+  /* Global 6x6 stiffness of a frame element (axial + bending), row-major array of 36. */
+  function elemK(el, E, A, I) {
+    var L = el.L, c = el.c, s = el.s, a = E * A / L, b = 12 * E * I / (L * L * L), d = 6 * E * I / (L * L), f = 4 * E * I / L, g = 2 * E * I / L;
+    var k11 = a * c * c + b * s * s, k12 = (a - b) * c * s, k22 = a * s * s + b * c * c, ds = d * s, dc = d * c;
+    return [
+      k11, k12, -ds, -k11, -k12, -ds,
+      k12, k22, dc, -k12, -k22, dc,
+      -ds, dc, f, ds, -dc, g,
+      -k11, -k12, ds, k11, k12, ds,
+      -k12, -k22, -dc, k12, k22, -dc,
+      -ds, dc, g, ds, -dc, f
+    ];
+  }
+
+  function signedArea(P) {
+    var s = 0, n = P.length;
+    for (var i = 0; i < n; i++) { var a = P[i], b = P[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; }
+    return s / 2;
+  }
+
+  var MSG = {
+    empty: 'Draw a structure first: drag a finger to sketch a line or a circle.',
+    nosupport: 'Add at least one support: choose Support, then tap a point on the structure.',
+    noload: 'Add a load: choose Load, then tap a point for a point load or a member for a surface load.',
+    unstable: 'The structure can still slide or spin freely, so it has no single answer. Add a clamp, or more supports.',
+    floating: 'One part of the sketch is not joined to anything that is supported. Join it to the rest, or give it its own support.',
+    illcond: 'This sketch mixes very large and very small or very thin parts, so the numbers cannot be trusted. Remove tiny pieces or use a stiffer section.'
+  };
+  function fail(code, at) { return { ok: false, error: code, msg: MSG[code], at: at || null }; }
+
+  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴)} */
+  function solve(model) {
+    if (!model.prims.length) return fail('empty');
+    var mesh = buildMesh(model), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;
+    if (!elems.length) return fail('empty');
+    var E = model.E, A = model.A, I = model.I, ND = 3 * N;
+
+    var fix = new Uint8Array(ND), nfix = 0, sup = [], lost = 0;
+    for (i = 0; i < model.supports.length; i++) {
+      var sp = model.supports[i], n = mesh.find(sp.x, sp.y);
+      if (n < 0) { lost++; continue; }
+      sup.push({ s: sp, n: n });
+      if (sp.type === 'pin' || sp.type === 'clamp') { fix[3 * n] = 1; fix[3 * n + 1] = 1; }
+      if (sp.type === 'clamp') fix[3 * n + 2] = 1;
+      if (sp.type === 'rollerY') fix[3 * n + 1] = 1;
+      if (sp.type === 'rollerX') fix[3 * n] = 1;
+    }
+    for (i = 0; i < ND; i++) nfix += fix[i];
+    if (!nfix) return fail('nosupport');
+
+    var F = new Float64Array(ND), any = false, sumFx = 0, sumFy = 0;
+    for (i = 0; i < model.ploads.length; i++) {
+      var pl = model.ploads[i], pn = mesh.find(pl.x, pl.y);
+      if (pn < 0) { lost++; continue; }
+      F[3 * pn] += pl.fx * 1e3; F[3 * pn + 1] += pl.fy * 1e3; F[3 * pn + 2] += pl.m * 1e3;
+      sumFx += pl.fx * 1e3; sumFy += pl.fy * 1e3;
+      if (pl.fx || pl.fy || pl.m) any = true;
+    }
+    var byId = {};
+    for (i = 0; i < model.prims.length; i++) byId[model.prims[i].id] = model.prims[i];
+    for (i = 0; i < model.dloads.length; i++) {
+      var dl = model.dloads[i], pr = byId[dl.prim];
+      if (!pr || !dl.w) continue;
+      var w = dl.w * 1e3, orient = 1, wx = 0, wy = 0;
+      if (dl.dir === 'normal') { if (pr.closed) orient = signedArea(pr.pts) > 0 ? -1 : 1; }
+      else if (dl.dir === 'down') wy = -w; else if (dl.dir === 'up') wy = w; else if (dl.dir === 'right') wx = w; else if (dl.dir === 'left') wx = -w;
+      for (j = 0; j < elems.length; j++) {
+        el = elems[j]; if (el.prim !== dl.prim) continue;
+        if (dl.dir === 'normal') el.q += w * orient;
+        else { el.p += wx * el.c + wy * el.s; el.q += -wx * el.s + wy * el.c; }
+        any = true;
+      }
+    }
+    for (j = 0; j < elems.length; j++) {
+      el = elems[j]; if (!el.p && !el.q) continue;
+      var L = el.L, fa = el.p * L / 2, ft = el.q * L / 2, fm = el.q * L * L / 12;
+      var gx = el.c * fa - el.s * ft, gy = el.s * fa + el.c * ft;
+      F[3 * el.a] += gx; F[3 * el.a + 1] += gy; F[3 * el.a + 2] += fm;
+      F[3 * el.b] += gx; F[3 * el.b + 1] += gy; F[3 * el.b + 2] -= fm;
+      sumFx += 2 * gx; sumFy += 2 * gy;
+    }
+    if (!any) return fail('noload');
+
+    /* Every joint is rigid, so a piece can only move as a whole: check that its supports stop sliding both ways and spinning. */
+    var par = new Int32Array(N);
+    for (i = 0; i < N; i++) par[i] = i;
+    function root(a0) { while (par[a0] !== a0) { par[a0] = par[par[a0]]; a0 = par[a0]; } return a0; }
+    for (j = 0; j < elems.length; j++) { var ra = root(elems[j].a), rb = root(elems[j].b); if (ra !== rb) par[ra] = rb; }
+    var pieces = {}, pk;
+    for (i = 0; i < N; i++) { pk = root(i); (pieces[pk] || (pieces[pk] = [])).push(i); }
+    for (pk in pieces) {
+      var mem = pieces[pk], basis = [], x0 = nodes[mem[0]].x, y0 = nodes[mem[0]].y, held = 0, freeNode = -1, sc = mesh.diag;
+      for (i = 0; i < mem.length; i++) {
+        var mn = mem[i], rows = [];
+        if (fix[3 * mn]) rows.push([1, 0, -(nodes[mn].y - y0) / sc]);
+        if (fix[3 * mn + 1]) rows.push([0, 1, (nodes[mn].x - x0) / sc]);
+        if (fix[3 * mn + 2]) rows.push([0, 0, 1]);
+        if (!rows.length && freeNode < 0) freeNode = mn;
+        held += rows.length;
+        for (k = 0; k < rows.length && basis.length < 3; k++) {
+          var rw = rows[k], bi;
+          for (bi = 0; bi < basis.length; bi++) { var dp = rw[0] * basis[bi][0] + rw[1] * basis[bi][1] + rw[2] * basis[bi][2]; rw[0] -= dp * basis[bi][0]; rw[1] -= dp * basis[bi][1]; rw[2] -= dp * basis[bi][2]; }
+          var rn = Math.sqrt(rw[0] * rw[0] + rw[1] * rw[1] + rw[2] * rw[2]);
+          if (rn > 1e-7) basis.push([rw[0] / rn, rw[1] / rn, rw[2] / rn]);
+        }
+      }
+      if (basis.length < 3) { var fnode = nodes[freeNode >= 0 ? freeNode : mem[0]]; return fail(held ? 'unstable' : 'floating', [fnode.x, fnode.y]); }
+    }
+
+    var order = rcmOrder(N, elems), eq = new Int32Array(ND).fill(-1), neq = 0;
+    for (i = 0; i < N; i++) { var nd = order[i]; for (k = 0; k < 3; k++) if (!fix[3 * nd + k]) eq[3 * nd + k] = neq++; }
+    if (!neq) return fail('noload');
+    var bw = 0, dof = [0, 0, 0, 0, 0, 0];
+    function dofs(e2) { dof[0] = 3 * e2.a; dof[1] = dof[0] + 1; dof[2] = dof[0] + 2; dof[3] = 3 * e2.b; dof[4] = dof[3] + 1; dof[5] = dof[3] + 2; }
+    for (j = 0; j < elems.length; j++) {
+      if (elems[j].dup) continue; dofs(elems[j]);
+      var lo = Infinity, hi = -Infinity;
+      for (k = 0; k < 6; k++) { var q = eq[dof[k]]; if (q >= 0) { if (q < lo) lo = q; if (q > hi) hi = q; } }
+      if (hi - lo > bw) bw = hi - lo;
+    }
+    var W = bw + 1, K = new Float64Array(neq * W), a2, b2;
+    for (j = 0; j < elems.length; j++) {
+      el = elems[j]; if (el.dup) continue; dofs(el);
+      var ke = elemK(el, E, A, I);
+      for (a2 = 0; a2 < 6; a2++) {
+        var I1 = eq[dof[a2]]; if (I1 < 0) continue;
+        for (b2 = 0; b2 < 6; b2++) { var J1 = eq[dof[b2]]; if (J1 < 0 || J1 > I1) continue; K[I1 * W + J1 - I1 + bw] += ke[a2 * 6 + b2]; }
+      }
+    }
+    var x = new Float64Array(neq), d0 = new Float64Array(neq), nodeOfEq = new Int32Array(neq);
+    for (i = 0; i < ND; i++) if (eq[i] >= 0) { x[eq[i]] = F[i]; nodeOfEq[eq[i]] = (i / 3) | 0; }
+    for (i = 0; i < neq; i++) d0[i] = K[i * W + bw];
+
+    /* banded Cholesky, in place */
+    for (j = 0; j < neq; j++) {
+      var sum = K[j * W + bw], k0 = Math.max(0, j - bw), l;
+      for (k = k0; k < j; k++) { l = K[j * W + k - j + bw]; sum -= l * l; }
+      if (!(sum > 1e-13 * d0[j])) { var bn = nodes[nodeOfEq[j]]; return fail('illcond', [bn.x, bn.y]); }
+      var ljj = Math.sqrt(sum); K[j * W + bw] = ljj;
+      var iMax = Math.min(neq - 1, j + bw);
+      for (i = j + 1; i <= iMax; i++) {
+        var s2 = K[i * W + j - i + bw], kk0 = Math.max(k0, i - bw);
+        for (k = kk0; k < j; k++) s2 -= K[i * W + k - i + bw] * K[j * W + k - j + bw];
+        K[i * W + j - i + bw] = s2 / ljj;
+      }
+    }
+    for (i = 0; i < neq; i++) {
+      var s3 = x[i];
+      for (k = Math.max(0, i - bw); k < i; k++) s3 -= K[i * W + k - i + bw] * x[k];
+      x[i] = s3 / K[i * W + bw];
+    }
+    for (i = neq - 1; i >= 0; i--) {
+      var s4 = x[i], kMax = Math.min(neq - 1, i + bw);
+      for (k = i + 1; k <= kMax; k++) s4 -= K[k * W + i - k + bw] * x[k];
+      x[i] = s4 / K[i * W + bw];
+    }
+    var U = new Float64Array(ND), maxNode = 0;
+    for (i = 0; i < ND; i++) if (eq[i] >= 0) U[i] = x[eq[i]];
+    for (i = 0; i < N; i++) { var mg = hyp(U[3 * i], U[3 * i + 1]); if (!(mg <= maxNode)) maxNode = mg; }
+    if (!isFinite(maxNode)) return fail('illcond');
+
+    /* reactions, and the deformed shape sampled along every element */
+    var Gf = new Float64Array(ND), NS = 8, maxDisp = 0, maxAt = [nodes[0].x, nodes[0].y], maxVec = [0, 0];
+    for (j = 0; j < elems.length; j++) {
+      el = elems[j]; if (el.dup) continue; dofs(el);
+      var ke2 = elemK(el, E, A, I);
+      for (a2 = 0; a2 < 6; a2++) { var acc = 0; for (b2 = 0; b2 < 6; b2++) acc += ke2[a2 * 6 + b2] * U[dof[b2]]; Gf[dof[a2]] += acc; }
+      var c = el.c, s = el.s, Le = el.L;
+      var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
+      var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
+      var na = nodes[el.a], nb = nodes[el.b], sm = [];
+      for (k = 0; k <= NS; k++) {
+        var xi = k / NS, x2 = xi * xi, x3 = x2 * xi;
+        var v = (1 - 3 * x2 + 2 * x3) * v1 + Le * (xi - 2 * x2 + x3) * r1 + (3 * x2 - 2 * x3) * v2 + Le * (x3 - x2) * r2
+          + el.q * Le * Le * Le * Le * x2 * (1 - xi) * (1 - xi) / (24 * E * I);
+        var uu = (1 - xi) * u1 + xi * u2 + el.p * Le * Le * xi * (1 - xi) / (2 * E * A);
+        var dx = uu * c - v * s, dy = uu * s + v * c, m = hyp(dx, dy);
+        var px = na.x + (nb.x - na.x) * xi, py = na.y + (nb.y - na.y) * xi;
+        sm.push([px, py, dx, dy, m]);
+        if (m > maxDisp) { maxDisp = m; maxAt = [px, py]; maxVec = [dx, dy]; }
+      }
+      el.sm = sm;
+    }
+    var reactions = [], seenN = {}, sumRx = 0, sumRy = 0;
+    for (i = 0; i < sup.length; i++) {
+      var sn = sup[i].n;
+      if (seenN[sn]) continue; seenN[sn] = 1;
+      var rx = fix[3 * sn] ? Gf[3 * sn] - F[3 * sn] : 0, ry = fix[3 * sn + 1] ? Gf[3 * sn + 1] - F[3 * sn + 1] : 0, rm = fix[3 * sn + 2] ? Gf[3 * sn + 2] - F[3 * sn + 2] : 0;
+      sumRx += rx; sumRy += ry;
+      reactions.push({ x: nodes[sn].x, y: nodes[sn].y, type: sup[i].s.type, rx: rx / 1e3, ry: ry / 1e3, m: rm / 1e3 });
+    }
+    return {
+      ok: true, nodes: nodes, elems: elems, U: U, maxDisp: maxDisp, maxAt: maxAt, maxVec: maxVec, reactions: reactions,
+      sums: { fx: sumFx / 1e3, fy: sumFy / 1e3, rx: sumRx / 1e3, ry: sumRy / 1e3 }, diag: mesh.diag, nNodes: N,
+      nElems: elems.filter(function (e2) { return !e2.dup; }).length, lost: lost
+    };
+  }
+
+  return {
+    dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, solve: solve, signedArea: signedArea
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = FEM;

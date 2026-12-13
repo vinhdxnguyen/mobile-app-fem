@@ -1,0 +1,800 @@
+/* FEM Sketch user interface: touch drawing, supports, loads, solve, results. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var hyp = Math.hypot, PI = Math.PI;
+
+  var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
+  var cfg = { E: 210, A: 28.5, I: 1943, grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, m
+  var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
+  var ui = { mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down',
+    pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1 };
+  var undo = [], redo = [], ver = 0, cache = { ver: -1, keys: [], J: [] };
+  var cv, ctx, stage, cw = 0, ch = 0, dpr = 1, pal;
+  var ptrs = new Map(), gest = null, lock = false, stroke = null, toastTimer = null;
+
+  var SUPN = { pin: 'Fixed support (pin)', clamp: 'Clamp', rollerY: 'Roller', rollerX: 'Side roller' };
+  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943], ['Steel tube 100 x 100 x 5', 210, 18.7, 279],
+    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8], ['Timber 100 x 200 mm', 11, 200, 6667], ['Concrete 300 x 300 mm', 30, 900, 67500]];
+  var STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+
+  /* ---------- small helpers ---------- */
+  function palette() {
+    var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    pal = dark ? { bg: '#0e1116', minor: '#171c24', major: '#232a35', axis: '#3a4454', member: '#e6e8ec', ghost: '#6b7482', text: '#9aa3b2',
+      accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', raw: 'rgba(91,141,255,.5)', bubble: 'rgba(30,35,44,.96)', bubbleText: '#e6e8ec' }
+      : { bg: '#f6f7f9', minor: '#eceef2', major: '#dde1e7', axis: '#c3c9d3', member: '#1f2937', ghost: '#9aa3b2', text: '#6b7280',
+        accent: '#2563eb', sup: '#0f766e', load: '#dc2626', raw: 'rgba(37,99,235,.42)', bubble: 'rgba(255,255,255,.97)', bubbleText: '#111827' };
+  }
+  function w2s(p) { return [view.ox + p[0] * view.s, view.oy - p[1] * view.s]; }
+  function s2w(x, y) { return [(x - view.ox) / view.s, (view.oy - y) / view.s]; }
+  function gridR(v) { return Math.round(Math.round(v / cfg.grid) * cfg.grid * 1e6) / 1e6; }
+  function trim(v, d) { return (+v.toFixed(d)).toString(); }
+  function fLen(v) { return trim(v, 2) + ' m'; }
+  function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
+  function primLen(pr) { var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, s = 0; for (var j = 0; j < m; j++) s += FEM.dist(P[j], P[(j + 1) % n]); return s; }
+  function bounds() {
+    var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    S.prims.forEach(function (pr) { pr.pts.forEach(function (p) { if (p[0] < a) a = p[0]; if (p[0] > c) c = p[0]; if (p[1] < b) b = p[1]; if (p[1] > d) d = p[1]; }); });
+    return isFinite(a) ? { x0: a, y0: b, x1: c, y1: d, diag: hyp(c - a, d - b) } : null;
+  }
+
+  /* ---------- snapping ---------- */
+  function topo() {
+    if (cache.ver !== ver) {
+      cache.ver = ver; cache.J = FEM.junctions(S.prims);
+      var k = [];
+      S.prims.forEach(function (pr) {
+        var P = pr.pts, n = P.length;
+        if (pr.kind === 'line') k.push(P[0], P[1], [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2]);
+        else if (pr.kind === 'circle') k.push(P[0], P[n >> 2], P[n >> 1], P[(3 * n) >> 2]);
+        else if (pr.kind === 'free' && n <= 8) P.forEach(function (p) { k.push(p); });
+        else if (!pr.closed) k.push(P[0], P[n - 1]);
+        else k.push(P[0]);
+      });
+      cache.J.forEach(function (p) { k.push(p); });
+      S.supports.forEach(function (s) { k.push([s.x, s.y]); });
+      S.ploads.forEach(function (l) { k.push([l.x, l.y]); });
+      cache.keys = k;
+    }
+    return cache;
+  }
+  function nearestKey(w, r) {
+    var keys = topo().keys, best = null;
+    for (var i = 0; i < keys.length; i++) { var d = hyp(keys[i][0] - w[0], keys[i][1] - w[1]); if (d <= r && (!best || d < best.d)) best = { p: keys[i], d: d }; }
+    return best;
+  }
+  /* Closest point on the sketch. On circles and arcs it lands on a vertex unless raw is set. */
+  function nearestGeom(w, r, raw) {
+    var best = null;
+    for (var i = 0; i < S.prims.length; i++) {
+      var pr = S.prims[i], P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, round = !raw && (pr.kind === 'circle' || pr.kind === 'arc');
+      for (var j = 0; j < m; j++) {
+        var a = P[j], b = P[(j + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+        var t = L2 > 0 ? ((w[0] - a[0]) * dx + (w[1] - a[1]) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        var px = a[0] + t * dx, py = a[1] + t * dy, d = hyp(w[0] - px, w[1] - py);
+        if (d <= r && (!best || d < best.d)) {
+          if (round) { var vx = t < 0.5 ? a : b; if (hyp(w[0] - vx[0], w[1] - vx[1]) <= r) { px = vx[0]; py = vx[1]; } }
+          best = { p: [px, py], d: d, prim: pr, a: a, b: b };
+        }
+      }
+    }
+    return best;
+  }
+  function snapNew(w) {
+    var px = 1 / view.s, k = nearestKey(w, 16 * px);
+    if (k) return { p: [k.p[0], k.p[1]], how: 'key' };
+    var g = nearestGeom(w, 12 * px);
+    if (g) { var q = gridAlong(g); return { p: [q[0], q[1]], how: 'geom' }; }
+    if (cfg.gridSnap) return { p: [gridR(w[0]), gridR(w[1])], how: 'grid' };
+    return { p: [w[0], w[1]], how: 'none' };
+  }
+  /* The hit point moved to the grid along a level or upright member. */
+  function gridAlong(g) {
+    var p = g.p, a = g.a, b = g.b, v;
+    if (cfg.gridSnap && (g.prim.kind === 'line' || g.prim.kind === 'free')) {
+      if (Math.abs(a[1] - b[1]) < 1e-9) { v = gridR(p[0]); if (v >= Math.min(a[0], b[0]) && v <= Math.max(a[0], b[0])) { p = [v, a[1]]; p.onGrid = true; } }
+      else if (Math.abs(a[0] - b[0]) < 1e-9) { v = gridR(p[1]); if (v >= Math.min(a[1], b[1]) && v <= Math.max(a[1], b[1])) { p = [a[0], v]; p.onGrid = true; } }
+    }
+    return p;
+  }
+  /* A point on the structure near a tap, for supports and point loads. */
+  function pickPoint(w) {
+    var px = 1 / view.s, k = nearestKey(w, 22 * px), g = nearestGeom(w, 22 * px), p = g ? gridAlong(g) : null;
+    if (k && p && p.onGrid && hyp(p[0] - w[0], p[1] - w[1]) + 6 * px < k.d) return [p[0], p[1]];   // a grid point on the member that is clearly nearer the finger
+    return k ? [k.p[0], k.p[1]] : p ? [p[0], p[1]] : null;
+  }
+
+  /* ---------- turning a stroke into geometry ---------- */
+  var ALIGN = Math.sin(4 * PI / 180);
+  function alignPair(A, B, aFree, bFree) {
+    var dx = B[0] - A[0], dy = B[1] - A[1], L = hyp(dx, dy);
+    if (!(L > 0)) return;
+    if (Math.abs(dy) / L < ALIGN) { if (bFree) B[1] = A[1]; else if (aFree) A[1] = B[1]; }
+    else if (Math.abs(dx) / L < ALIGN) { if (bFree) B[0] = A[0]; else if (aFree) A[0] = B[0]; }
+  }
+  function isFree(s) { return s.how === 'none' || s.how === 'grid'; }
+  function makeLine(a, b) {
+    var sa = snapNew(a), sb = snapNew(b), A = sa.p, B = sb.p;
+    alignPair(A, B, isFree(sa), isFree(sb));
+    if (FEM.dist(A, B) < 1e-6) return null;
+    return [{ kind: 'line', pts: [A, B], closed: false }];
+  }
+  function makePoly(pts, closed) {
+    var V = pts.map(snapNew), n = V.length, out = [], i;
+    for (i = 1; i < n; i++) alignPair(V[i - 1].p, V[i].p, false, isFree(V[i]));
+    if (closed && n > 2) alignPair(V[0].p, V[n - 1].p, false, isFree(V[n - 1]) && Math.abs(V[n - 1].p[1] - V[n - 2].p[1]) > 1e-9 && Math.abs(V[n - 1].p[0] - V[n - 2].p[0]) > 1e-9);
+    var m = closed ? n : n - 1;
+    for (i = 0; i < m; i++) { var A = V[i].p, B = V[(i + 1) % n].p; if (FEM.dist(A, B) > 1e-6) out.push({ kind: 'line', pts: [[A[0], A[1]], [B[0], B[1]]], closed: false }); }
+    return out.length ? out : null;
+  }
+  function makeCircle(c, r) {
+    var px = 1 / view.s, k = nearestKey(c, 16 * px), C = k ? [k.p[0], k.p[1]] : cfg.gridSnap ? [gridR(c[0]), gridR(c[1])] : [c[0], c[1]];
+    var keys = topo().keys, best = null, R = r, phase = 0;
+    for (var i = 0; i < keys.length; i++) { var d = Math.abs(FEM.dist(keys[i], C) - r); if (d <= 12 * px && (!best || d < best.d)) best = { d: d, q: keys[i] }; }
+    if (best && FEM.dist(best.q, C) > 1e-6) { R = FEM.dist(best.q, C); phase = Math.atan2(best.q[1] - C[1], best.q[0] - C[0]); }
+    else if (cfg.gridSnap) { var g = cfg.grid / 2; R = Math.max(g, Math.round(r / g) * g); }
+    if (!(R > 1e-6)) return null;
+    var pts = FEM.circlePts(C, R, 64, phase);
+    if (best && phase) pts[0] = [best.q[0], best.q[1]];
+    return [{ kind: 'circle', pts: pts, closed: true, c: C, r: R }];
+  }
+  function makeArc(a, b, sweep) {
+    var A = snapNew(a).p, B = snapNew(b).p, arc = FEM.arcThrough(A, B, sweep);
+    if (!arc || FEM.dist(A, B) < 1e-6) return null;
+    return [{ kind: 'arc', pts: arc.pts, closed: false, c: arc.c, r: arc.r }];
+  }
+  function makeFree(pts, closed) {
+    var P = pts.map(function (p) { return [p[0], p[1]]; }), px = 1 / view.s;
+    if (!closed) [0, P.length - 1].forEach(function (i) {
+      var k = nearestKey(P[i], 16 * px), g = k ? null : nearestGeom(P[i], 12 * px);
+      if (k) P[i] = [k.p[0], k.p[1]]; else if (g) P[i] = g.p;
+    });
+    if (!(primLen({ pts: P, closed: !!closed }) > 4 * px)) return null;
+    return [{ kind: 'free', pts: P, closed: !!closed }];
+  }
+  function describe(arr, choice) {
+    var pr = arr[0];
+    if (choice === 'line') return 'Straight line, ' + fLen(primLen(pr)) + '.';
+    if (choice === 'circle') return 'Circle, radius ' + fLen(pr.r) + '.';
+    if (choice === 'arc') return 'Arc, radius ' + fLen(pr.r) + '.';
+    if (choice === 'poly') return arr.length + ' straight members.';
+    return 'Kept as drawn.';
+  }
+  function finishStroke(sp) {
+    var px = 1 / view.s, P = sp.map(function (p) { return s2w(p[0], p[1]); });
+    if (P.length < 2 || FEM.pathLen(P) < 10 * px) { if (!ui.pending) toast('Drag your finger to draw a line or a circle.'); return; }
+    if (ui.pending) { applyPending(ui.pending.guess); hideToast(); }
+    var rec = FEM.recognize(P, px), o = {};
+    if (rec.line) o.line = makeLine(rec.line.a, rec.line.b);
+    if (rec.circle) o.circle = makeCircle(rec.circle.c, rec.circle.r);
+    if (rec.arc) o.arc = makeArc(rec.arc.a, rec.arc.b, rec.arc.sweep);
+    if (rec.poly) o.poly = makePoly(rec.poly.pts, rec.poly.closed);
+    if (rec.free) o.free = makeFree(rec.free.pts, rec.free.closed);
+    var g = rec.guess;
+    if (!o[g]) g = o.free ? 'free' : o.line ? 'line' : null;
+    if (!g) { toast(rec.guess === 'line' && cfg.gridSnap ? 'Too short for the grid. Zoom in, or turn Grid snap off.' : 'That stroke is too small to use. Try a longer one.'); return; }
+    ui.pending = { raw: P, guess: g, o: o, sweep: rec.arc ? rec.arc.sweep : 0 };
+    if (cfg.askFit) { showFit(); syncAll(); } else applyPending(g);
+  }
+  var FITQ = {
+    line: ['Looks like a straight line', 'Straighten it?', 'Straighten'],
+    circle: ['Looks like a circle', 'Fit it to a true circle?', 'Fit circle'],
+    arc: ['Looks like an arc', 'Smooth it into a clean arc?', 'Fit arc'],
+    poly: ['Looks like straight sides', 'Straighten them?', 'Straighten'],
+    free: ['Not clearly a line or a circle', 'Keep it as drawn?', 'Keep as drawn']
+  };
+  function showFit() {
+    var pd = ui.pending, g = pd.guess, q = FITQ[g], pr = pd.o[g][0], dim = '';
+    if (g === 'line') dim = ' (' + fLen(primLen(pr)) + ')';
+    else if (g === 'circle' || g === 'arc') dim = ' (radius ' + fLen(pr.r) + ')';
+    $('fitText').textContent = q[0] + dim + '. ' + q[1];
+    var box = $('fitBtns'); box.textContent = '';
+    function add(label, cls, fn) { var b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = label; b.addEventListener('click', fn); box.appendChild(b); }
+    add(q[2], 'primary', function () { applyPending(g); });
+    if (g !== 'free' && pd.o.free) add('Keep as drawn', '', function () { applyPending('free'); });
+    // up to two other readings of the stroke, the likeliest first
+    var alt = g === 'line' ? ['poly'] : g === 'circle' ? ['poly'] : g === 'poly' ? ['line', 'circle'] : g === 'arc' ? (Math.abs(pd.sweep || 0) >= 1.25 * Math.PI ? ['circle', 'line', 'poly'] : ['line', 'poly', 'circle']) : ['line', 'circle'];
+    var ALT = { line: 'Straight line', circle: 'Circle', poly: 'Straight sides' }, shown = 0;
+    alt.forEach(function (k) {
+      if (shown >= 2 || !pd.o[k] || (k === 'poly' && g === 'arc' && pd.o.poly.length > 3)) return;
+      shown++; add(ALT[k], '', function () { applyPending(k); });
+    });
+    add('Discard', 'ghost', function () { ui.pending = null; hideFit(); syncAll(); draw(); });
+    var ys = 0; pd.raw.forEach(function (q) { ys += w2s(q)[1]; });
+    $('fit').classList.toggle('top', ys / pd.raw.length > ch * 0.55);   // the card goes to the half of the screen the stroke is not in
+    $('fit').hidden = false;
+  }
+  function hideFit() { $('fit').hidden = true; }
+  function applyPending(choice) {
+    var pd = ui.pending; if (!pd) return;
+    var arr = pd.o[choice]; ui.pending = null; hideFit();
+    if (!arr || !arr.length) { toast('That shape is too small here.'); syncAll(); draw(); return; }
+    var fresh = arr.filter(function (pr) { return pr.kind !== 'line' || !S.prims.some(function (q) { return q.kind === 'line' && ((same2(q.pts[0], pr.pts[0]) && same2(q.pts[1], pr.pts[1])) || (same2(q.pts[0], pr.pts[1]) && same2(q.pts[1], pr.pts[0]))); }); });
+    if (!fresh.length) { toast('That member is already there.'); syncAll(); draw(); return; }
+    arr = fresh;
+    commit(function () { arr.forEach(function (pr) { pr.id = S.nextId++; S.prims.push(pr); }); });
+    toast(describe(arr, choice), 'Undo', doUndo);
+  }
+
+  /* ---------- changes, undo ---------- */
+  function commit(fn) { undo.push(JSON.stringify(S)); if (undo.length > 80) undo.shift(); redo.length = 0; fn(); changed(); }
+  function changed() {
+    ver++; ui.result = null; ui.readout = null; ui.flash = null;
+    if (ui.mode === 'result') setMode(ui.lastEdit || 'draw');
+    save(); syncAll(); draw();
+  }
+  function doUndo() { if (ui.pending) { ui.pending = null; hideFit(); hideToast(); syncAll(); draw(); return; } if (!undo.length) return; redo.push(JSON.stringify(S)); S = JSON.parse(undo.pop()); ui.pending = null; hideFit(); hideToast(); changed(); }
+  function doRedo() { if (ui.pending || !redo.length) return; undo.push(JSON.stringify(S)); S = JSON.parse(redo.pop()); ui.pending = null; hideFit(); hideToast(); changed(); }
+  function cleanup() {
+    var ids = {}, b = bounds(), tol = 1e-4 * Math.max(b ? b.diag : 0, 1e-9);
+    S.prims.forEach(function (p) { ids[p.id] = 1; });
+    S.dloads = S.dloads.filter(function (d) { return ids[d.prim]; });
+    function on(x, y) { var g = nearestGeom([x, y], Infinity, true); return !!g && g.d <= tol; }
+    S.supports = S.supports.filter(function (s) { return on(s.x, s.y); });
+    S.ploads = S.ploads.filter(function (l) { return on(l.x, l.y); });
+  }
+  function save() { try { localStorage.setItem('femsketch.v1', JSON.stringify({ S: S, cfg: cfg })); } catch (e) { /* storage may be off */ } }
+  function load() {
+    try {
+      var d = JSON.parse(localStorage.getItem('femsketch.v1') || 'null');
+      if (d && d.S && Array.isArray(d.S.prims) && Array.isArray(d.S.supports) && Array.isArray(d.S.ploads) && Array.isArray(d.S.dloads)) S = d.S;
+      if (d && d.cfg) ['E', 'A', 'I', 'grid'].forEach(function (k) { if (d.cfg[k] > 0) cfg[k] = +d.cfg[k]; });
+      if (d && d.cfg) ['gridSnap', 'askFit'].forEach(function (k) { if (typeof d.cfg[k] === 'boolean') cfg[k] = d.cfg[k]; });
+      if (!(S.nextId > 0)) S.nextId = 1;
+      S.prims.forEach(function (p) { if (p.id >= S.nextId) S.nextId = p.id + 1; });
+    } catch (e) { /* start empty */ }
+  }
+
+  /* ---------- taps ---------- */
+  function samePt(a, x, y) { return hyp(a.x - x, a.y - y) < 1e-6; }
+  function same2(a, b) { return hyp(a[0] - b[0], a[1] - b[1]) < 1e-6; }
+  function tapSupport(w) {
+    var p = pickPoint(w);
+    if (!p) { toast('Tap a point on the structure to place the support.'); return; }
+    var ex = S.supports.filter(function (s) { return samePt(s, p[0], p[1]); })[0];
+    if (ex && ex.type === ui.sup) { toast(SUPN[ui.sup] + ' is already here. Use Erase to remove it.'); return; }
+    commit(function () { if (ex) ex.type = ui.sup; else S.supports.push({ id: S.nextId++, x: p[0], y: p[1], type: ui.sup }); });
+    toast(SUPN[ui.sup] + (ex ? ' replaced the support here.' : ' added.'), 'Undo', doUndo);
+  }
+  function tapPoint(w) {
+    var p = pickPoint(w), v = ui.pVal, d = ui.pDir;
+    if (!p) { toast('Tap a point on the structure to place the load.'); return; }
+    if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
+    var ex = S.ploads.filter(function (l) { return samePt(l, p[0], p[1]); })[0];
+    commit(function () {
+      var l = ex; if (!l) { l = { id: S.nextId++, x: p[0], y: p[1], fx: 0, fy: 0, m: 0 }; S.ploads.push(l); }
+      if (d === 'down') l.fy = -v; else if (d === 'up') l.fy = v; else if (d === 'right') l.fx = v; else if (d === 'left') l.fx = -v; else if (d === 'ccw') l.m = v; else l.m = -v;
+    });
+    toast((d === 'cw' || d === 'ccw' ? 'Moment of ' + trim(v, 3) + ' kN·m' : 'Point load of ' + trim(v, 3) + ' kN') + ' added.', 'Undo', doUndo);
+  }
+  function tapSurface(w) {
+    var g = nearestGeom(w, 22 / view.s, true), v = ui.qVal, d = ui.qDir;
+    if (!g) { toast('Tap a line, arc or circle to load it along its length.'); return; }
+    if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
+    var ex = S.dloads.filter(function (q) { return q.prim === g.prim.id; })[0];
+    if (ex && ex.dir === d && Math.abs(Math.abs(ex.w) - v) < 1e-12) {
+      if (d !== 'normal') { toast('This load is already on that member. Use Erase to remove it.'); return; }
+      commit(function () { ex.w = -ex.w; });
+      toast('Load flipped to the other side.', 'Undo', doUndo); return;
+    }
+    commit(function () { if (ex) { ex.w = ex.dir === d && ex.w < 0 ? -v : v; ex.dir = d; } else S.dloads.push({ id: S.nextId++, prim: g.prim.id, w: v, dir: d }); });
+    toast('Surface load of ' + trim(v, 3) + ' kN/m added' + (d === 'normal' ? '. Tap the member again to flip its side.' : '.'), 'Undo', doUndo);
+  }
+  function tapErase(w) {
+    var px = 1 / view.s, best = null;
+    S.supports.forEach(function (s, i) { var d = hyp(s.x - w[0], s.y - w[1]); if (d <= 24 * px && (!best || d < best.d)) best = { d: d, t: 'sup', i: i }; });
+    S.ploads.forEach(function (l, i) { var d = hyp(l.x - w[0], l.y - w[1]); if (d <= 24 * px && (!best || d < best.d)) best = { d: d, t: 'pl', i: i }; });
+    if (best) {
+      commit(function () { if (best.t === 'sup') S.supports.splice(best.i, 1); else S.ploads.splice(best.i, 1); });
+      toast(best.t === 'sup' ? 'Support removed.' : 'Point load removed.', 'Undo', doUndo); return;
+    }
+    var g = nearestGeom(w, 22 * px, true);
+    if (!g) { toast('Nothing there. Tap right on a line, support or load.'); return; }
+    var has = S.dloads.some(function (d) { return d.prim === g.prim.id; });
+    if (has) {
+      commit(function () { S.dloads = S.dloads.filter(function (d) { return d.prim !== g.prim.id; }); });
+      toast('Surface load removed. Tap the member again to remove it too.', 'Undo', doUndo); return;
+    }
+    commit(function () { S.prims = S.prims.filter(function (p) { return p.id !== g.prim.id; }); cleanup(); });
+    toast('Removed.', 'Undo', doUndo);
+  }
+  function tapResult(sp) {
+    var r = ui.result, best = null, sc = ui.scale;
+    if (!r) return;
+    r.elems.forEach(function (el) {
+      if (!el.sm) return;
+      el.sm.forEach(function (q) {
+        var p = w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]), p0 = w2s([q[0], q[1]]);
+        var d = Math.min(hyp(p[0] - sp[0], p[1] - sp[1]), hyp(p0[0] - sp[0], p0[1] - sp[1]));
+        if (d <= 30 && (!best || d < best.d)) best = { d: d, q: q };
+      });
+    });
+    ui.readout = best ? best.q : null; draw();
+  }
+  function handleTap(sp) {
+    var w = s2w(sp[0], sp[1]);
+    if (ui.mode === 'support') tapSupport(w);
+    else if (ui.mode === 'load') { if (ui.kind === 'point') tapPoint(w); else tapSurface(w); }
+    else if (ui.mode === 'erase') tapErase(w);
+    else if (ui.mode === 'result') tapResult(sp);
+  }
+
+  /* ---------- drawing ---------- */
+  function seg(x0, y0, x1, y1) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+  function pathOf(pts, closed) {
+    ctx.beginPath();
+    for (var i = 0; i < pts.length; i++) { var p = w2s(pts[i]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+    if (closed) ctx.closePath();
+  }
+  function label(txt, x, y, color, align, size) {
+    ctx.font = (size || 11) + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
+    if (!align || align === 'center') { var hw = ctx.measureText(txt).width / 2 + 4; if (2 * hw < cw) x = Math.max(hw, Math.min(cw - hw, x)); }
+    y = Math.max(9, Math.min(ch - 9, y));
+    ctx.lineWidth = 3; ctx.strokeStyle = pal.bg; ctx.lineJoin = 'round'; ctx.strokeText(txt, x, y);
+    ctx.fillStyle = color; ctx.fillText(txt, x, y);
+  }
+  function arrow(x, y, dx, dy, len, txt) {   // head at (x,y), pointing along (dx,dy) on screen
+    var tx = x - dx * len, ty = y - dy * len, h = 8;
+    seg(tx, ty, x, y);
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx * h - dy * h * 0.5, y - dy * h + dx * h * 0.5); ctx.lineTo(x - dx * h + dy * h * 0.5, y - dy * h - dx * h * 0.5); ctx.closePath(); ctx.fill();
+    if (txt) {
+      var c = ctx.fillStyle, lw = ctx.lineWidth;
+      if (dy === 0) label(txt, (x + tx) / 2, y - 11, c); else label(txt, tx, ty - dy * 10, c);
+      ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineWidth = lw;
+    }
+  }
+  function gridSteps() {
+    var mi = STEPS[STEPS.length - 1], i;
+    for (i = 0; i < STEPS.length; i++) if (STEPS[i] >= cfg.grid - 1e-9 && STEPS[i] * view.s >= 10) { mi = STEPS[i]; break; }
+    var MJ = [1, 5, 10, 50, 100, 500, 1000, 5000], ma = mi * 10;
+    for (i = 0; i < MJ.length; i++) if (MJ[i] > mi && MJ[i] * view.s >= 44) { ma = MJ[i]; break; }
+    return [mi, ma];
+  }
+  function drawGrid() {
+    var st = gridSteps(), a = s2w(0, ch), b = s2w(cw, 0);
+    [[st[0], pal.minor], [st[1], pal.major]].forEach(function (g) {
+      var step = g[0], k, p;
+      ctx.strokeStyle = g[1]; ctx.lineWidth = 1; ctx.beginPath();
+      for (k = Math.ceil(a[0] / step); k * step <= b[0]; k++) { p = Math.round(view.ox + k * step * view.s) + 0.5; ctx.moveTo(p, 0); ctx.lineTo(p, ch); }
+      for (k = Math.ceil(a[1] / step); k * step <= b[1]; k++) { p = Math.round(view.oy - k * step * view.s) + 0.5; ctx.moveTo(0, p); ctx.lineTo(cw, p); }
+      ctx.stroke();
+    });
+  }
+  function drawScaleBar() {
+    var L = STEPS[0], i;
+    for (i = 0; i < STEPS.length; i++) { L = STEPS[i]; if (L * view.s >= 56) break; }
+    var x = 12, y = ch - 12, wpx = L * view.s;
+    ctx.strokeStyle = pal.text; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + wpx, y); ctx.lineTo(x + wpx, y - 5); ctx.stroke();
+    label(trim(L, 2) + ' m', x + wpx / 2, y - 9, pal.text);
+  }
+  function drawMembers(ghost) {
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (ghost) { ctx.strokeStyle = pal.ghost; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); }
+    else { ctx.strokeStyle = pal.member; ctx.lineWidth = 3; ctx.setLineDash([]); }
+    S.prims.forEach(function (pr) { pathOf(pr.pts, pr.closed); ctx.stroke(); });
+    ctx.setLineDash([]);
+    if (ghost) return;
+    ctx.fillStyle = pal.member;
+    function dot(p) { var q = w2s(p); ctx.beginPath(); ctx.arc(q[0], q[1], 3.4, 0, 2 * PI); ctx.fill(); }
+    S.prims.forEach(function (pr) { if (!pr.closed) { dot(pr.pts[0]); dot(pr.pts[pr.pts.length - 1]); } });
+    topo().J.forEach(dot);
+  }
+  function drawLabels() {
+    S.prims.forEach(function (pr) {
+      if (pr.kind === 'line') {
+        var a = w2s(pr.pts[0]), b = w2s(pr.pts[1]), L = hyp(b[0] - a[0], b[1] - a[1]);
+        if (L < 52) return;
+        var nx = -(b[1] - a[1]) / L, ny = (b[0] - a[0]) / L; if (ny > 0 || (ny === 0 && nx > 0)) { nx = -nx; ny = -ny; }
+        label(fLen(primLen(pr)), (a[0] + b[0]) / 2 + nx * 12, (a[1] + b[1]) / 2 + ny * 12, pal.text);
+      } else if (pr.kind === 'circle' && pr.r * view.s > 26) {
+        var c = w2s(pr.c); label('r ' + fLen(pr.r), c[0], c[1], pal.text);
+      }
+    });
+  }
+  function supDir(s) {
+    for (var i = 0; i < S.prims.length; i++) {
+      var pr = S.prims[i], P = pr.pts, n = P.length, v = null;
+      if (pr.closed || n < 2) continue;
+      if (hyp(P[0][0] - s.x, P[0][1] - s.y) < 1e-6) v = [P[1][0] - P[0][0], P[1][1] - P[0][1]];
+      else if (hyp(P[n - 1][0] - s.x, P[n - 1][1] - s.y) < 1e-6) v = [P[n - 2][0] - P[n - 1][0], P[n - 2][1] - P[n - 1][1]];
+      if (v) { var L = hyp(v[0], v[1]); if (L > 0) return [v[0] / L, -v[1] / L]; }
+    }
+    return null;
+  }
+  function drawSupports() {
+    S.supports.forEach(function (s) {
+      var p = w2s([s.x, s.y]), x = p[0], y = p[1], k;
+      ctx.strokeStyle = pal.sup; ctx.fillStyle = pal.sup; ctx.setLineDash([]); ctx.lineCap = 'round';
+      if (s.type === 'clamp') {
+        var d = supDir(s);
+        if (!d) { ctx.fillRect(x - 7, y - 7, 14, 14); return; }
+        var nx = -d[1], ny = d[0];
+        ctx.lineWidth = 4; seg(x - nx * 15, y - ny * 15, x + nx * 15, y + ny * 15);
+        ctx.lineWidth = 1.5;
+        for (k = -2; k <= 2; k++) { var bx = x + nx * k * 6.5, by = y + ny * k * 6.5; seg(bx, by, bx - d[0] * 8 + nx * 4, by - d[1] * 8 + ny * 4); }
+        return;
+      }
+      var ux = 0, uy = 1; if (s.type === 'rollerX') { ux = -1; uy = 0; }
+      var vx = -uy, vy = ux, H = 15, B = 10, g = H;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + ux * H + vx * B, y + uy * H + vy * B); ctx.lineTo(x + ux * H - vx * B, y + uy * H - vy * B); ctx.closePath();
+      ctx.fillStyle = pal.bg; ctx.fill(); ctx.stroke();
+      if (s.type !== 'pin') {
+        [-5, 5].forEach(function (o) { ctx.beginPath(); ctx.arc(x + ux * (H + 4) + vx * o, y + uy * (H + 4) + vy * o, 3, 0, 2 * PI); ctx.stroke(); });
+        g = H + 8;
+      }
+      seg(x + ux * g + vx * 15, y + uy * g + vy * 15, x + ux * g - vx * 15, y + uy * g - vy * 15);
+      if (s.type === 'pin') { ctx.lineWidth = 1.5; for (k = -2; k <= 2; k++) { var hx = x + ux * g + vx * k * 6.5, hy = y + uy * g + vy * k * 6.5; seg(hx, hy, hx + ux * 6 - vx * 4, hy + uy * 6 - vy * 4); } }
+      ctx.fillStyle = pal.sup; ctx.beginPath(); ctx.arc(x, y, 3, 0, 2 * PI); ctx.fill();
+    });
+  }
+  function drawPloads(faded) {
+    ctx.globalAlpha = faded ? 0.55 : 1; ctx.setLineDash([]); ctx.lineCap = 'round';
+    S.ploads.forEach(function (l) {
+      var p = w2s([l.x, l.y]);
+      ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineWidth = 2.5;
+      if (l.fy) arrow(p[0], p[1], 0, l.fy > 0 ? -1 : 1, 46, trim(Math.abs(l.fy), 3) + ' kN');
+      if (l.fx) arrow(p[0], p[1], l.fx > 0 ? 1 : -1, 0, 46, trim(Math.abs(l.fx), 3) + ' kN');
+      if (l.m) {
+        var ccw = l.m > 0, r = 17, a0 = ccw ? 0.25 * PI : -0.25 * PI, a1 = ccw ? -1.25 * PI : 1.25 * PI;
+        ctx.beginPath(); ctx.arc(p[0], p[1], r, a0, a1, ccw); ctx.stroke();
+        var ex = p[0] + r * Math.cos(a1), ey = p[1] + r * Math.sin(a1), tx = ccw ? Math.sin(a1) : -Math.sin(a1), ty = ccw ? -Math.cos(a1) : Math.cos(a1);
+        ctx.beginPath(); ctx.moveTo(ex + tx * 5, ey + ty * 5); ctx.lineTo(ex - tx * 4 - ty * 5, ey - ty * 4 + tx * 5); ctx.lineTo(ex - tx * 4 + ty * 5, ey - ty * 4 - tx * 5); ctx.closePath(); ctx.fill();
+        label(trim(Math.abs(l.m), 3) + ' kN·m', p[0], p[1] + r + 12, pal.load);
+      }
+    });
+    ctx.globalAlpha = 1;
+  }
+  function drawDloads(faded) {
+    ctx.globalAlpha = faded ? 0.5 : 1; ctx.setLineDash([]); ctx.lineCap = 'round';
+    S.dloads.forEach(function (d) {
+      var pr = S.prims.filter(function (p) { return p.id === d.prim; })[0];
+      if (!pr) return;
+      var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, total = primLen(pr) * view.s, cnt = Math.max(2, Math.min(60, Math.round(total / 24)));
+      var orient = pr.closed ? (FEM.signedArea(P) > 0 ? -1 : 1) : 1, sgn = d.w < 0 ? -1 : 1, H = 17, tails = [], dirs = [], j = 0, acc = 0, q;
+      ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineWidth = 1.5;
+      for (q = 0; q <= cnt; q++) {
+        if (pr.closed && q === cnt) break;
+        var target = total * q / cnt, a, b, sl;
+        while (true) { a = w2s(P[j % n]); b = w2s(P[(j + 1) % n]); sl = hyp(b[0] - a[0], b[1] - a[1]); if (acc + sl >= target - 1e-6 || j >= m - 1) break; acc += sl; j++; }
+        var t = sl > 0 ? Math.min(1, Math.max(0, (target - acc) / sl)) : 0, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, dx, dy;
+        if (d.dir === 'normal') { var wx = P[(j + 1) % n][0] - P[j % n][0], wy = P[(j + 1) % n][1] - P[j % n][1], wl = hyp(wx, wy) || 1; dx = -wy / wl * orient * sgn; dy = -(wx / wl) * orient * sgn; }
+        else { dx = d.dir === 'right' ? 1 : d.dir === 'left' ? -1 : 0; dy = d.dir === 'down' ? 1 : d.dir === 'up' ? -1 : 0; }
+        arrow(x, y, dx, dy, H, null); tails.push([x - dx * H, y - dy * H]); dirs.push([dx, dy]);
+      }
+      ctx.beginPath(); tails.forEach(function (p, i) { if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }); if (pr.closed) ctx.closePath(); ctx.stroke();
+      var txt = trim(Math.abs(d.w), 3) + ' kN/m';
+      if (pr.closed) { var cx = 0, cy = 0; P.forEach(function (p) { var s = w2s(p); cx += s[0] / n; cy += s[1] / n; }); label(txt, cx, cy + (pr.kind === 'circle' ? 17 : 0), pal.load); }
+      else { var mi = Math.floor(tails.length / 2), mt = tails[mi]; label(txt, mt[0] - dirs[mi][0] * 12, mt[1] - dirs[mi][1] * 11, pal.load); }
+    });
+    ctx.globalAlpha = 1;
+  }
+  var RAMP = [[44, 123, 182], [0, 166, 202], [72, 190, 120], [245, 200, 70], [215, 25, 28]];
+  function ramp(t) {
+    t = t < 0 ? 0 : t > 1 ? 1 : t; var x = t * (RAMP.length - 1), i = Math.min(RAMP.length - 2, Math.floor(x)), f = x - i, a = RAMP[i], b = RAMP[i + 1];
+    return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * f) + ',' + Math.round(a[1] + (b[1] - a[1]) * f) + ',' + Math.round(a[2] + (b[2] - a[2]) * f) + ')';
+  }
+  function bubble(lines, x, y) {
+    ctx.font = '12px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif';
+    var w = 0, h = lines.length * 16 + 10, i;
+    for (i = 0; i < lines.length; i++) w = Math.max(w, ctx.measureText(lines[i]).width);
+    w += 16; var bx = Math.max(6, Math.min(cw - w - 6, x - w / 2)), by = y - h - 12; if (by < 6) by = y + 14;
+    ctx.fillStyle = pal.bubble; ctx.strokeStyle = pal.major; ctx.lineWidth = 1; ctx.setLineDash([]);
+    ctx.beginPath(); ctx.rect(bx, by, w, h); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = pal.bubbleText; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (i = 0; i < lines.length; i++) ctx.fillText(lines[i], bx + 8, by + 13 + i * 16);
+  }
+  function drawResult(r) {
+    var sc = ui.scale * ui.anim, mx = r.maxDisp > 0 ? r.maxDisp : 1;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.setLineDash([]);
+    r.elems.forEach(function (el) {
+      var sm = el.sm; if (!sm) return;
+      for (var k = 0; k < sm.length - 1; k++) {
+        var a = w2s([sm[k][0] + sm[k][2] * sc, sm[k][1] + sm[k][3] * sc]), b = w2s([sm[k + 1][0] + sm[k + 1][2] * sc, sm[k + 1][1] + sm[k + 1][3] * sc]);
+        ctx.strokeStyle = ramp((sm[k][4] + sm[k + 1][4]) / (2 * mx)); seg(a[0], a[1], b[0], b[1]);
+      }
+    });
+    var mp = w2s([r.maxAt[0] + r.maxVec[0] * sc, r.maxAt[1] + r.maxVec[1] * sc]);
+    ctx.strokeStyle = ramp(1); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(mp[0], mp[1], 7, 0, 2 * PI); ctx.stroke();
+    var up = r.maxVec[1] > Math.abs(r.maxVec[0]) * 0.5 ? mp[1] > 40 : mp[1] > ch - 40;
+    if (!ui.readout) label('max ' + f3(r.maxDisp * 1e3) + ' mm', mp[0], mp[1] + (up ? -19 : 19), pal.member, 'center', 12);
+    /* colour legend */
+    var lw = 96, lx = cw - lw - 12, ly = 12, g = ctx.createLinearGradient(lx, 0, lx + lw, 0);
+    for (var i = 0; i <= 4; i++) g.addColorStop(i / 4, ramp(i / 4));
+    ctx.fillStyle = g; ctx.fillRect(lx, ly, lw, 8);
+    label('0', lx, ly + 18, pal.text, 'left'); label(f3(r.maxDisp * 1e3) + ' mm', lx + lw, ly + 18, pal.text, 'right');
+    if (ui.readout) {
+      var q = ui.readout, p = w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]);
+      ctx.fillStyle = pal.member; ctx.beginPath(); ctx.arc(p[0], p[1], 4.5, 0, 2 * PI); ctx.fill();
+      bubble(['moved ' + f3(q[4] * 1e3) + ' mm', 'sideways ' + f3(q[2] * 1e3) + ' mm', 'up ' + f3(q[3] * 1e3) + ' mm'], p[0], p[1]);
+    }
+  }
+  function drawPending() {
+    var pd = ui.pending; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = pal.raw; ctx.lineWidth = 2.5; ctx.setLineDash([]); pathOf(pd.raw, false); ctx.stroke();
+    var arr = pd.o[pd.guess];
+    if (arr && pd.guess !== 'free') { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); arr.forEach(function (pr) { pathOf(pr.pts, pr.closed); ctx.stroke(); }); ctx.setLineDash([]); }
+  }
+  function draw() {
+    if (!ctx || cw < 2 || ch < 2) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]);
+    ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, cw, ch);
+    drawGrid();
+    var res = ui.mode === 'result' ? ui.result : null;
+    drawMembers(!!res);
+    if (!res) drawLabels();
+    drawDloads(!!res); drawSupports(); drawPloads(!!res);
+    if (res) drawResult(res);
+    if (ui.pending) drawPending();
+    if (stroke && stroke.length > 1) {
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+      ctx.beginPath(); stroke.forEach(function (p, i) { if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }); ctx.stroke();
+    }
+    if (ui.flash && Date.now() < ui.flash.until) { var f = w2s(ui.flash.p); ctx.strokeStyle = pal.load; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(f[0], f[1], 16, 0, 2 * PI); ctx.stroke(); }
+    drawScaleBar();
+    if (!S.prims.length && !stroke && !ui.pending) {
+      label('Draw a line or a circle with your finger', cw / 2, ch / 2 - 12, pal.text, 'center', 16);
+      label('or open the menu at the top right for an example', cw / 2, ch / 2 + 14, pal.text, 'center', 13);
+    }
+  }
+
+  /* ---------- view ---------- */
+  function resize() {
+    var r = stage.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height);
+    if (w < 2 || h < 2) return;
+    var d = Math.min(3, window.devicePixelRatio || 1);
+    if (w === cw && h === ch && d === dpr) return;
+    var turned = view.ready && Math.abs(w - cw) > 80;
+    cw = w; ch = h; dpr = d; cv.width = Math.round(w * d); cv.height = Math.round(h * d);
+    if (turned) { if (S.prims.length) zoomFit(); else { view.ox = cw / 2; view.oy = ch * 0.58; } }
+    if (!view.ready) { view.ready = true; if (S.prims.length) zoomFit(); else { view.ox = cw / 2; view.oy = ch * 0.58; } }
+    draw();
+  }
+  function zoomFit() {
+    var b = bounds();
+    if (!b || cw < 2) { view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; return; }
+    var pad = 64, w = b.x1 - b.x0, h = b.y1 - b.y0, s = Math.min(w > 0 ? (cw - 2 * pad) / w : 1e9, h > 0 ? (ch - 2 * pad) / h : 1e9);
+    view.s = Math.max(6, Math.min(300, isFinite(s) && s < 1e8 ? s : 40));
+    view.ox = cw / 2 - (b.x0 + b.x1) / 2 * view.s; view.oy = ch / 2 + (b.y0 + b.y1) / 2 * view.s;
+  }
+
+  /* ---------- pointer input ---------- */
+  function evPos(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  function two() { var it = ptrs.values(), a = it.next().value, b = it.next().value; return [a, b]; }
+  function onDown(e) {
+    if (e.pointerType === 'mouse' && e.button) return;
+    if (e.cancelable) e.preventDefault();
+    if (document.activeElement && document.activeElement.blur && document.activeElement !== document.body) document.activeElement.blur();
+    try { cv.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+    hideToast();
+    if (gest && gest.type === 'stroke' && stroke && ptrs.size === 1 && !ptrs.has(e.pointerId) && e.isPrimary !== true && (Date.now() - gest.t0 > 250 || strokeLen() > 40)) return;
+    if (e.isPrimary === true && ptrs.size) { ptrs.clear(); gest = null; stroke = null; lock = false; }   // a first finger while old ones are still listed: they were lost
+    var p = evPos(e); ptrs.set(e.pointerId, p);
+    if (ptrs.size === 1 && !lock) {
+      if (ui.mode === 'draw') { stroke = [p]; gest = { type: 'stroke', id: e.pointerId, t0: Date.now() }; }
+      else gest = { type: 'tap', id: e.pointerId, start: p, last: p };
+    } else if (ptrs.size >= 2) { stroke = null; lock = true; startPinch(); }
+    draw();
+  }
+  function strokeLen() { var L = 0; for (var i = 1; i < stroke.length; i++) L += hyp(stroke[i][0] - stroke[i - 1][0], stroke[i][1] - stroke[i - 1][1]); return L; }
+  function startPinch() {
+    var t = two();
+    gest = { type: 'pinch', d0: Math.max(1, hyp(t[0][0] - t[1][0], t[0][1] - t[1][1])), s0: view.s,
+      w0: s2w((t[0][0] + t[1][0]) / 2, (t[0][1] + t[1][1]) / 2) };
+  }
+  function onMove(e) {
+    if (!ptrs.has(e.pointerId)) return;
+    if (e.cancelable) e.preventDefault();
+    var p = evPos(e); ptrs.set(e.pointerId, p);
+    if (!gest) return;
+    if (gest.type === 'pinch') {
+      if (ptrs.size < 2) return;
+      var t = two(), d = Math.max(1, hyp(t[0][0] - t[1][0], t[0][1] - t[1][1])), mx = (t[0][0] + t[1][0]) / 2, my = (t[0][1] + t[1][1]) / 2;
+      view.s = Math.max(4, Math.min(2000, gest.s0 * d / gest.d0));
+      view.ox = mx - gest.w0[0] * view.s; view.oy = my + gest.w0[1] * view.s;
+    } else if (gest.type === 'stroke' && e.pointerId === gest.id && stroke) {
+      var list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+      if (list && list.length > 1) list.forEach(function (c) { stroke.push(evPos(c)); }); else stroke.push(p);
+    } else if (e.pointerId === gest.id) {
+      if (gest.type === 'tap' && hyp(p[0] - gest.start[0], p[1] - gest.start[1]) > 9) gest.type = 'pan';
+      if (gest.type === 'pan') { view.ox += p[0] - gest.last[0]; view.oy += p[1] - gest.last[1]; }
+      gest.last = p;
+    }
+    draw();
+  }
+  function onUp(e) {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.delete(e.pointerId);
+    var g = gest, up = e.type === 'pointerup';
+    if (g && g.type === 'pinch') { if (ptrs.size < 2) gest = null; else startPinch(); }
+    else if (g && e.pointerId === g.id) {
+      gest = null;
+      if (g.type === 'stroke') { var sp = stroke; stroke = null; if (up && sp) finishStroke(sp); }
+      else if (g.type === 'tap' && up) handleTap(g.start);
+    }
+    if (ptrs.size === 0) lock = false;
+    draw();
+  }
+  function onWheel(e) {
+    e.preventDefault();
+    var p = evPos(e), w = s2w(p[0], p[1]);
+    view.s = Math.max(4, Math.min(2000, view.s * Math.exp(-e.deltaY * 0.0015)));
+    view.ox = p[0] - w[0] * view.s; view.oy = p[1] + w[1] * view.s; draw();
+  }
+
+  /* ---------- panels ---------- */
+  function toast(msg, btn, fn, kind, ms) {
+    var t = $('toast'), b = $('toastBtn');
+    $('toastText').textContent = msg; t.className = kind || ''; t.hidden = false;
+    b.hidden = !btn; b.textContent = btn || ''; b.onclick = btn ? function () { hideToast(); fn(); } : null;
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
+  }
+  function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
+  function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+  function syncAll() {
+    $('bUndo').disabled = !undo.length && !ui.pending; $('bRedo').disabled = !redo.length || !!ui.pending;
+    each('#tools button[data-mode]', function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === ui.mode); });
+    ['Draw', 'Support', 'Load', 'Erase', 'Result'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
+    $('tSnap').classList.toggle('on', cfg.gridSnap); $('tSnap').textContent = 'Grid snap ' + trim(cfg.grid, 2) + ' m';
+    each('[data-sup]', function (b) { b.classList.toggle('on', b.getAttribute('data-sup') === ui.sup); });
+    each('[data-kind]', function (b) { b.classList.toggle('on', b.getAttribute('data-kind') === ui.kind); });
+    var dir = ui.kind === 'point' ? ui.pDir : ui.qDir;
+    each('[data-dir]', function (b) { var f = b.getAttribute('data-for'); b.hidden = !!f && f !== ui.kind; b.classList.toggle('on', b.getAttribute('data-dir') === dir); });
+    $('loadUnit').textContent = ui.kind === 'surface' ? 'kN/m' : (dir === 'cw' || dir === 'ccw') ? 'kN·m' : 'kN';
+    var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : ui.qVal;
+    if (document.activeElement !== inp) inp.value = val > 0 ? String(val) : '';
+    if (ui.result) { $('resMax').textContent = 'Largest movement ' + f3(ui.result.maxDisp * 1e3) + ' mm'; $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); }
+    $('swAsk').checked = cfg.askFit; $('swSnap').checked = cfg.gridSnap; $('selGrid').value = String(cfg.grid);
+    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I;
+    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) pi = i; });
+    $('preset').value = String(pi);
+  }
+  function setMode(m) {
+    if (m !== 'draw' && ui.pending) applyPending(ui.pending.guess);
+    if (m !== 'result') { ui.result = null; ui.readout = null; ui.lastEdit = m; }
+    ui.mode = m; syncAll(); resize(); draw();
+  }
+  function niceNear(x) { var e = Math.floor(Math.log10(x)), m = x / Math.pow(10, e); return +((m >= 7 ? 10 : m >= 3.2 ? 5 : m >= 1.4 ? 2 : 1) * Math.pow(10, e)).toPrecision(3); }
+  function niceStep(v, up) {
+    var e = Math.floor(Math.log10(v) + 1e-9), m = Math.round(v / Math.pow(10, e));
+    if (up) { m = m < 2 ? 2 : m < 5 ? 5 : 10; } else { m = m > 5 ? 5 : m > 2 ? 2 : m > 1 ? 1 : 0.5; }
+    return +(m * Math.pow(10, e)).toPrecision(3);
+  }
+  function animate() {
+    var raf = window.requestAnimationFrame, t0 = null;
+    if (!raf) { ui.anim = 1; draw(); return; }
+    ui.anim = 0;
+    raf(function tick(t) {
+      if (t0 === null) t0 = t;
+      var k = Math.min(1, (t - t0) / 700); ui.anim = 1 - Math.pow(1 - k, 3); draw();
+      if (k < 1 && ui.mode === 'result') raf(tick); else { ui.anim = 1; draw(); }
+    });
+  }
+  function doSolve() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (ui.pending) applyPending(ui.pending.guess);
+    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
+    var r;
+    try { r = FEM.solve({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8 }); }
+    catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
+    if (!r.ok) {
+      toast(r.msg, null, null, 'warn', 6500);
+      if (r.at) { ui.flash = { p: r.at, until: Date.now() + 4000 }; setTimeout(draw, 4100); }
+      draw(); return;
+    }
+    hideToast();
+    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I;
+    ui.result = r; ui.readout = null;
+    ui.scale = r.maxDisp > 0 ? niceNear(Math.max(1e-6, 0.13 * Math.max(r.diag, 1e-9) / r.maxDisp)) : 1;
+    ui.mode = 'result'; syncAll(); resize(); details(r); animate();
+    if (r.lost) toast(r.lost + (r.lost === 1 ? ' support or load is' : ' supports or loads are') + ' not on the structure and was left out.', null, null, 'warn', 6000);
+    else if (r.maxDisp > 0.2 * r.diag) toast('This moves a lot for its size. The method assumes small movements, so treat the numbers as rough.', null, null, 'warn', 6000);
+  }
+  function details(r) {
+    var h = '<p>Largest movement</p><div class="big">' + f3(r.maxDisp * 1e3) + ' mm</div>';
+    h += '<p>at x = ' + trim(r.maxAt[0], 2) + ' m, y = ' + trim(r.maxAt[1], 2) + ' m. The drawing shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    h += '<h3>Support reactions</h3><table><tr><th>Support at (x, y) m</th><th>Rx kN</th><th>Ry kN</th><th>M kN·m</th></tr>';
+    r.reactions.forEach(function (q) {
+      h += '<tr><td>' + SUPN[q.type] + ' (' + trim(q.x, 2) + ', ' + trim(q.y, 2) + ')</td><td>' + f3(q.rx) + '</td><td>' + f3(q.ry) + '</td><td>' + (q.type === 'clamp' ? f3(q.m) : '&ndash;') + '</td></tr>';
+    });
+    h += '<tr><th>Sum of reactions</th><th>' + f3(r.sums.rx) + '</th><th>' + f3(r.sums.ry) + '</th><th></th></tr>';
+    h += '<tr><th>Sum of loads</th><th>' + f3(r.sums.fx) + '</th><th>' + f3(r.sums.fy) + '</th><th></th></tr></table>';
+    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308; for every member.</p>';
+    $('detBody').innerHTML = h;
+  }
+  function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
+  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; }
+  var ringPts = FEM.circlePts([0, 0], 1.5, 64, -PI / 2); ringPts[0] = [0, -1.5]; ringPts[32] = [0, 1.5];
+  var EX = {
+    cantilever: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [4, 0]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }],
+      ploads: [{ id: 3, x: 4, y: 0, fx: 0, fy: -10, m: 0 }], dloads: [], nextId: 4 },
+    portal: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [0, 3]], closed: false }, { id: 2, kind: 'line', pts: [[0, 3], [5, 3]], closed: false }, { id: 3, kind: 'line', pts: [[5, 3], [5, 0]], closed: false }],
+      supports: [{ id: 4, x: 0, y: 0, type: 'pin' }, { id: 5, x: 5, y: 0, type: 'pin' }], ploads: [{ id: 6, x: 0, y: 3, fx: 10, fy: 0, m: 0 }], dloads: [{ id: 7, prim: 2, w: 5, dir: 'down' }], nextId: 8 },
+    ring: { prims: [{ id: 1, kind: 'circle', pts: ringPts, closed: true, c: [0, 0], r: 1.5 }], supports: [{ id: 2, x: 0, y: -1.5, type: 'clamp' }],
+      ploads: [{ id: 3, x: 0, y: 1.5, fx: 0, fy: -20, m: 0 }], dloads: [], nextId: 4 }
+  };
+  function loadExample(name) {
+    var ex = EX[name]; if (!ex) return;
+    ui.pending = null; hideFit();
+    commit(function () { S = JSON.parse(JSON.stringify(ex)); });
+    closeSheets(); setMode('draw'); zoomFit(); draw();
+    toast('Example loaded. Press Solve to see it deform.', 'Undo', doUndo);
+  }
+  function bind() {
+    cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
+    cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
+    ['gesturestart', 'gesturechange'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }); });
+    each('#tools button[data-mode]', function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); }); });
+    $('bSolve').addEventListener('click', doSolve);
+    $('bUndo').addEventListener('click', doUndo); $('bRedo').addEventListener('click', doRedo);
+    $('bFit').addEventListener('click', function () { zoomFit(); draw(); });
+    $('bMenu').addEventListener('click', function () { syncAll(); openSheet('menu'); });
+    $('backdrop').addEventListener('click', closeSheets);
+    each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
+    function setSnap(v) { cfg.gridSnap = v; save(); syncAll(); }
+    $('tSnap').addEventListener('click', function () { setSnap(!cfg.gridSnap); toast(cfg.gridSnap ? 'New shapes snap to the ' + trim(cfg.grid, 2) + ' m grid.' : 'Grid snap is off.'); });
+    each('[data-sup]', function (b) { b.addEventListener('click', function () { ui.sup = b.getAttribute('data-sup'); syncAll(); toast('Tap a point on the structure to place it.'); }); });
+    each('[data-kind]', function (b) { b.addEventListener('click', function () { ui.kind = b.getAttribute('data-kind'); if (document.activeElement === $('loadVal')) $('loadVal').blur(); syncAll(); toast(ui.kind === 'point' ? 'Tap a point on the structure.' : 'Tap a line, arc or circle to load it along its length.'); }); });
+    each('[data-dir]', function (b) { b.addEventListener('click', function () { if (ui.kind === 'point') ui.pDir = b.getAttribute('data-dir'); else ui.qDir = b.getAttribute('data-dir'); syncAll(); }); });
+    $('loadVal').addEventListener('input', function () { var v = parseFloat(this.value); v = v > 0 ? v : 0; if (ui.kind === 'point') ui.pVal = v; else ui.qVal = v; });
+    $('loadVal').addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
+    $('bScaleUp').addEventListener('click', function () { ui.scale = niceStep(ui.scale, true); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
+    $('bScaleDown').addEventListener('click', function () { ui.scale = niceStep(ui.scale, false); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
+    $('bReplay').addEventListener('click', animate);
+    $('bDetails').addEventListener('click', function () { if (ui.result) { details(ui.result); openSheet('details'); } });
+    each('[data-ex]', function (b) { b.addEventListener('click', function () { loadExample(b.getAttribute('data-ex')); }); });
+    var sel = $('preset');
+    PRESETS.forEach(function (p, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = p[0]; sel.appendChild(o); });
+    var oc = document.createElement('option'); oc.value = '-1'; oc.textContent = 'Custom values'; sel.appendChild(oc);
+    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; save(); syncAll(); if (ui.mode === 'result') doSolve(); } });
+    [['inE', 'E'], ['inA', 'A'], ['inI', 'I']].forEach(function (q) {
+      $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0) { cfg[q[1]] = v; save(); } syncAll(); if (v > 0 && ui.mode === 'result') doSolve(); });
+    });
+    $('swAsk').addEventListener('change', function () { cfg.askFit = this.checked; save(); });
+    $('swSnap').addEventListener('change', function () { setSnap(this.checked); });
+    $('selGrid').addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0) { cfg.grid = v; save(); syncAll(); draw(); } });
+    $('bClear').addEventListener('click', function () {
+      if (this.textContent.indexOf('again') < 0) { this.textContent = 'Tap again to clear everything'; return; }
+      ui.pending = null; hideFit();
+      commit(function () { S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 }; });
+      closeSheets(); setMode('draw'); view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; draw(); toast('Sketch cleared.', 'Undo', doUndo);
+    });
+    window.addEventListener('resize', resize);
+    if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)'), f = function () { palette(); draw(); };
+      if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);
+    }
+  }
+  function showError(msg) {
+    var d = $('err'); if (!d) { d = document.createElement('div'); d.id = 'err'; document.body.appendChild(d); d.addEventListener('click', function () { d.hidden = true; }); }
+    d.textContent = 'Something went wrong in the app: ' + msg + ' (tap to hide)'; d.hidden = false;
+  }
+  window.addEventListener('error', function (e) { showError(e && e.message ? e.message : 'unknown error'); });
+  function init() {
+    cv = $('cv'); stage = $('stage'); ctx = cv.getContext('2d');
+    palette(); load(); bind(); setMode('draw');
+    if (window.requestAnimationFrame) window.requestAnimationFrame(resize);
+    setTimeout(resize, 60); setTimeout(resize, 400);
+  }
+  try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
+  catch (err) { showError(err && err.message); }
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM };
+  if (window.__PWA__) {
+    var ob = $('offBox'), os = $('offState');
+    if (ob) ob.hidden = false;
+    var say = function (t) { if (os) os.textContent = t; };
+    if ('serviceWorker' in navigator && window.top === window.self) {
+      say('Saving a copy on this device...');
+      navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; })
+        .then(function () { say('A copy is saved on this device, so the app also opens with no connection.'); })
+        .catch(function () { say('This browser could not save a copy here, so the app needs a connection to open.'); });
+    } else say('This browser cannot save a copy here, so the app needs a connection to open.');
+  }
+})();

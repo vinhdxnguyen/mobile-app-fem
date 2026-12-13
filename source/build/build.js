@@ -1,0 +1,90 @@
+// Builds the single-file app: dist/index.html (and a PWA bundle in dist/pwa/).
+const fs = require('fs');
+const path = require('path');
+const src = '/home/user/fem/src';
+const out = path.join(__dirname, 'dist');
+const rd = (f) => fs.readFileSync(path.join(src, f), 'utf8');
+const tpl = rd('template.html'), css = rd('app.css'), core = rd('core.js'), ui = rd('ui.js');
+function build(headExtra, pre) {
+  // function replacements so that "$" sequences in the sources are left alone
+  return tpl.replace('<!--HEAD_EXTRA-->', () => headExtra)
+    .replace('/*CSS*/', () => css)
+    .replace('/*JS*/', () => pre + core + '\n' + ui);
+}
+fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
+const single = build('', '');
+if (/<\/script>/i.test(core + ui)) throw new Error('script close tag inside the sources');
+fs.writeFileSync(path.join(out, 'index.html'), single);
+
+// PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.
+const head = '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="icon-180.png">';
+
+fs.writeFileSync(path.join(out, 'pwa', 'manifest.webmanifest'), JSON.stringify({
+  name: 'FEM Sketch', short_name: 'FEM Sketch', start_url: './', scope: './', display: 'standalone',
+  background_color: '#f6f7f9', theme_color: '#2563eb',
+  icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]
+}, null, 1));
+const crypto = require('crypto');
+const pwaHtml = build(head, 'window.__PWA__=true;\n');
+fs.writeFileSync(path.join(out, 'pwa', 'index.html'), pwaHtml);
+const ver = crypto.createHash('sha1').update(pwaHtml).digest('hex').slice(0, 10);
+fs.writeFileSync(path.join(out, 'pwa', 'sw.js'), `// Keeps a copy of the app on the device so it opens with no connection.
+// With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
+const CACHE = 'fem-sketch-${ver}';
+const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const WAIT = 3000;
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.indexOf('fem-sketch-') === 0 && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+function isPage(u) { const p = new URL(u).pathname, base = new URL('./', self.location).pathname; return p === base || p === base + 'index.html'; }
+function saved(req) { return caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html')); }
+function newest(req) {
+  return new Promise((resolve) => {
+    let done = false;
+    const give = (r) => { if (!done && r) { done = true; resolve(r); } };
+    const timer = setTimeout(() => { saved(req).then(give); }, WAIT);
+    fetch(req).then((res) => {
+      clearTimeout(timer);
+      if (res && res.ok) {
+        const copy = res.clone(), twin = isPage(req.url) ? res.clone() : null;
+        caches.open(CACHE).then((c) => { if (twin) { c.put('./', copy); c.put('index.html', twin); } else c.put(req, copy); });   // the page is kept under both of its addresses
+      }
+      give(res);
+    }).catch(() => { clearTimeout(timer); saved(req).then((hit) => give(hit || Response.error())); });
+  });
+}
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  e.respondWith(newest(req));
+});
+`);
+
+// Icons: the deformed beam over its original line.
+const { createCanvas } = require('@napi-rs/canvas');
+function icon(size) {
+  const c = createCanvas(size, size), g = c.getContext('2d'), k = size / 512;
+  g.scale(k, k);
+  g.fillStyle = '#2563eb'; g.fillRect(0, 0, 512, 512);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 14; g.setLineDash([26, 26]);
+  g.beginPath(); g.moveTo(120, 210); g.lineTo(400, 210); g.stroke();
+  g.setLineDash([]); g.strokeStyle = '#fff'; g.lineWidth = 26;
+  g.beginPath(); g.moveTo(120, 210);
+  for (let i = 1; i <= 40; i++) { const t = i / 40; g.lineTo(120 + 280 * t, 210 + 120 * (3 * t * t - t * t * t) / 2); }
+  g.stroke();
+  g.fillStyle = '#fff'; g.fillRect(92, 140, 28, 190);                 // the clamped end
+  g.beginPath(); g.moveTo(400, 372); g.lineTo(400, 420); g.moveTo(380, 400); g.lineTo(400, 424); g.lineTo(420, 400); g.lineWidth = 16; g.stroke();   // the load arrow at the tip
+  return c.toBuffer('image/png');
+}
+[180, 192, 512].forEach((n) => fs.writeFileSync(path.join(out, 'pwa', 'icon-' + n + '.png'), icon(n)));
+console.log('built', single.length, 'bytes');
+
+// A folder and a zip ready to upload to a GitHub repository.
+(function () {
+  const { execFileSync } = require('child_process');
+  const zip = path.join(out, 'fem-sketch-github.zip');
+  try { fs.unlinkSync(zip); } catch (e) { /* first build */ }
+  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'README.md'], { cwd: path.join(out, 'pwa') });
+})();
