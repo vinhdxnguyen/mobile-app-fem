@@ -1,21 +1,23 @@
-/* FEM Sketch user interface: touch drawing, supports, loads, solve, results. */
+/* FEM Sketch user interface: touch drawing, supports, loads, solve, results, vibration modes. */
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var hyp = Math.hypot, PI = Math.PI;
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
-  var cfg = { E: 210, A: 28.5, I: 1943, grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, m
+  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
   var ui = { mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down',
-    pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1 };
+    pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
+    modes: null, mi: 0, mAmp: 1, play: true, phase: 0 };                           // vibration modes: results, which one, drawn size, moving or held
   var undo = [], redo = [], ver = 0, cache = { ver: -1, keys: [], J: [] };
   var cv, ctx, stage, cw = 0, ch = 0, dpr = 1, pal;
   var ptrs = new Map(), gest = null, lock = false, stroke = null, toastTimer = null;
 
   var SUPN = { pin: 'Fixed support (pin)', clamp: 'Clamp', rollerY: 'Roller', rollerX: 'Side roller' };
-  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943], ['Steel tube 100 x 100 x 5', 210, 18.7, 279],
-    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8], ['Timber 100 x 200 mm', 11, 200, 6667], ['Concrete 300 x 300 mm', 30, 900, 67500]];
+  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850],
+    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700], ['Timber 100 x 200 mm', 11, 200, 6667, 420], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400]];   // name, E GPa, A cm2, I cm4, density kg/m3
+  var NMODES = 6, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
   var STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
   /* ---------- small helpers ---------- */
@@ -32,6 +34,12 @@
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
   function fLen(v) { return trim(v, 2) + ' m'; }
   function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
+  function f4(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; if (a < 1e-12) return '0'; return a >= 1000 ? v.toFixed(0) : a >= 1e-3 ? String(+v.toPrecision(4)) : v.toExponential(2); }   // four figures, for frequencies
+  function fHz(m) {
+    if (!m.rough) return f4(m.f);
+    var dg = Math.max(1, Math.min(3, Math.floor(-Math.log10(m.err))));
+    return '\u2248 ' + (m.f >= 1e-3 && m.f < 1e6 ? String(+m.f.toPrecision(dg)) : m.f.toExponential(dg - 1));
+  }
   function primLen(pr) { var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, s = 0; for (var j = 0; j < m; j++) s += FEM.dist(P[j], P[(j + 1) % n]); return s; }
   function bounds() {
     var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -220,8 +228,8 @@
   /* ---------- changes, undo ---------- */
   function commit(fn) { undo.push(JSON.stringify(S)); if (undo.length > 80) undo.shift(); redo.length = 0; fn(); changed(); }
   function changed() {
-    ver++; ui.result = null; ui.readout = null; ui.flash = null;
-    if (ui.mode === 'result') setMode(ui.lastEdit || 'draw');
+    ver++; ui.result = null; ui.modes = null; ui.readout = null; ui.flash = null;
+    if (ui.mode === 'result' || ui.mode === 'modes') setMode(ui.lastEdit || 'draw');
     save(); syncAll(); draw();
   }
   function doUndo() { if (ui.pending) { ui.pending = null; hideFit(); hideToast(); syncAll(); draw(); return; } if (!undo.length) return; redo.push(JSON.stringify(S)); S = JSON.parse(undo.pop()); ui.pending = null; hideFit(); hideToast(); changed(); }
@@ -240,6 +248,11 @@
       var d = JSON.parse(localStorage.getItem('femsketch.v1') || 'null');
       if (d && d.S && Array.isArray(d.S.prims) && Array.isArray(d.S.supports) && Array.isArray(d.S.ploads) && Array.isArray(d.S.dloads)) S = d.S;
       if (d && d.cfg) ['E', 'A', 'I', 'grid'].forEach(function (k) { if (d.cfg[k] > 0) cfg[k] = +d.cfg[k]; });
+      if (d && d.cfg && d.cfg.rho > 0) { cfg.rho = +d.cfg.rho; cfg.rhoSet = d.cfg.rhoSet !== false; }
+      else if (d && d.cfg) {      // saved before density existed: take the preset's, and if no preset fits, say so the first time Modes is used
+        cfg.rhoSet = false;
+        PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) { cfg.rho = p[4]; cfg.rhoSet = true; } });
+      }
       if (d && d.cfg) ['gridSnap', 'askFit'].forEach(function (k) { if (typeof d.cfg[k] === 'boolean') cfg[k] = d.cfg[k]; });
       if (!(S.nextId > 0)) S.nextId = 1;
       S.prims.forEach(function (p) { if (p.id >= S.nextId) S.nextId = p.id + 1; });
@@ -512,6 +525,40 @@
       bubble(['moved ' + f3(q[4] * 1e3) + ' mm', 'sideways ' + f3(q[2] * 1e3) + ' mm', 'up ' + f3(q[3] * 1e3) + ' mm'], p[0], p[1]);
     }
   }
+  /* One vibration mode: its shape swinging about the original sketch. Segments are grouped by colour so a frame is a few strokes. */
+  var NB = 12;
+  function modeGroups(md) {
+    if (md.groups) return md.groups;
+    var g = [], i;
+    for (i = 0; i < NB; i++) g.push([]);
+    md.shape.forEach(function (sm) {
+      for (var k = 0; k < sm.length - 1; k++) {
+        var t = (sm[k][4] + sm[k + 1][4]) / 2, b = Math.max(0, Math.min(NB - 1, Math.floor(t * NB)));
+        g[b].push(sm[k][0], sm[k][1], sm[k][2], sm[k][3], sm[k + 1][0], sm[k + 1][1], sm[k + 1][2], sm[k + 1][3]);
+      }
+    });
+    md.groups = g; return g;
+  }
+  function modeAmp(R) { return ui.mAmp * MODE_SIZE * Math.max(R.diag, 1e-9); }
+  function drawModeShape(R) {
+    var md = R.modes[ui.mi]; if (!md) return;
+    var amp = modeAmp(R) * (ui.play ? Math.sin(ui.phase) : 1), g = modeGroups(md), s = view.s, ox = view.ox, oy = view.oy, b, i;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.setLineDash([]);
+    for (b = 0; b < NB; b++) {
+      var q = g[b]; if (!q.length) continue;
+      ctx.strokeStyle = ramp((b + 0.5) / NB); ctx.beginPath();
+      for (i = 0; i < q.length; i += 8) {
+        ctx.moveTo(ox + (q[i] + q[i + 2] * amp) * s, oy - (q[i + 1] + q[i + 3] * amp) * s);
+        ctx.lineTo(ox + (q[i + 4] + q[i + 6] * amp) * s, oy - (q[i + 5] + q[i + 7] * amp) * s);
+      }
+      ctx.stroke();
+    }
+    label('Mode ' + (ui.mi + 1) + ' of ' + R.modes.length + ':  ' + fHz(md) + ' Hz', 12, 17, pal.member, 'left', 13);
+    var lw = 96, lx = cw - lw - 12, ly = 12, gr = ctx.createLinearGradient(lx, 0, lx + lw, 0);
+    for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, ramp(i / 4));
+    ctx.fillStyle = gr; ctx.fillRect(lx, ly, lw, 8);
+    label('still', lx, ly + 18, pal.text, 'left'); label('moves most', lx + lw, ly + 18, pal.text, 'right');
+  }
   function drawPending() {
     var pd = ui.pending; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.strokeStyle = pal.raw; ctx.lineWidth = 2.5; ctx.setLineDash([]); pathOf(pd.raw, false); ctx.stroke();
@@ -523,10 +570,11 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]);
     ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, cw, ch);
     drawGrid();
-    var res = ui.mode === 'result' ? ui.result : null;
-    drawMembers(!!res);
-    if (!res) drawLabels();
-    drawDloads(!!res); drawSupports(); drawPloads(!!res);
+    var res = ui.mode === 'result' ? ui.result : null, vib = ui.mode === 'modes' ? ui.modes : null;
+    drawMembers(!!res || !!vib);
+    if (!res && !vib) drawLabels();
+    if (vib) { drawSupports(); drawModeShape(vib); }   // loads play no part in vibration modes, so they are not drawn
+    else { drawDloads(!!res); drawSupports(); drawPloads(!!res); }
     if (res) drawResult(res);
     if (ui.pending) drawPending();
     if (stroke && stroke.length > 1) {
@@ -637,7 +685,8 @@
   function syncAll() {
     $('bUndo').disabled = !undo.length && !ui.pending; $('bRedo').disabled = !redo.length || !!ui.pending;
     each('#tools button[data-mode]', function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === ui.mode); });
-    ['Draw', 'Support', 'Load', 'Erase', 'Result'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
+    ['Draw', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
+    $('bModes').classList.toggle('on', ui.mode === 'modes');
     $('tSnap').classList.toggle('on', cfg.gridSnap); $('tSnap').textContent = 'Grid snap ' + trim(cfg.grid, 2) + ' m';
     each('[data-sup]', function (b) { b.classList.toggle('on', b.getAttribute('data-sup') === ui.sup); });
     each('[data-kind]', function (b) { b.classList.toggle('on', b.getAttribute('data-kind') === ui.kind); });
@@ -647,14 +696,20 @@
     var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : ui.qVal;
     if (document.activeElement !== inp) inp.value = val > 0 ? String(val) : '';
     if (ui.result) { $('resMax').textContent = 'Largest movement ' + f3(ui.result.maxDisp * 1e3) + ' mm'; $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); }
+    if (ui.modes) {
+      var md = ui.modes.modes[ui.mi], nm = ui.modes.modes.length;
+      $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz';
+      $('bModePrev').disabled = nm < 2; $('bModeNext').disabled = nm < 2;
+      $('modeAmp').textContent = 'size ×' + trim(ui.mAmp, 2); $('bPlay').textContent = ui.play ? 'Pause' : 'Play';
+    }
     $('swAsk').checked = cfg.askFit; $('swSnap').checked = cfg.gridSnap; $('selGrid').value = String(cfg.grid);
-    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I;
-    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) pi = i; });
+    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho;
+    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho) pi = i; });
     $('preset').value = String(pi);
   }
   function setMode(m) {
     if (m !== 'draw' && ui.pending) applyPending(ui.pending.guess);
-    if (m !== 'result') { ui.result = null; ui.readout = null; ui.lastEdit = m; }
+    if (m !== 'result' && m !== 'modes') { ui.result = null; ui.modes = null; ui.readout = null; ui.lastEdit = m; }
     ui.mode = m; syncAll(); resize(); draw();
   }
   function niceNear(x) { var e = Math.floor(Math.log10(x)), m = x / Math.pow(10, e); return +((m >= 7 ? 10 : m >= 3.2 ? 5 : m >= 1.4 ? 2 : 1) * Math.pow(10, e)).toPrecision(3); }
@@ -681,19 +736,82 @@
     try { r = FEM.solve({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8 }); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
     if (!r.ok) {
+      if (ui.mode === 'result') setMode(ui.lastEdit || 'draw');      // the result on screen no longer belongs to these values
       toast(r.msg, null, null, 'warn', 6500);
       if (r.at) { ui.flash = { p: r.at, until: Date.now() + 4000 }; setTimeout(draw, 4100); }
       draw(); return;
     }
     hideToast();
     r.E = cfg.E; r.A = cfg.A; r.I = cfg.I;
-    ui.result = r; ui.readout = null;
+    ui.result = r; ui.modes = null; ui.readout = null;
     ui.scale = r.maxDisp > 0 ? niceNear(Math.max(1e-6, 0.13 * Math.max(r.diag, 1e-9) / r.maxDisp)) : 1;
     ui.mode = 'result'; syncAll(); resize(); details(r); animate();
-    if (r.lost) toast(r.lost + (r.lost === 1 ? ' support or load is' : ' supports or loads are') + ' not on the structure and was left out.', null, null, 'warn', 6000);
+    if (r.lost) toast(r.lost === 1 ? '1 support or load is not on the structure and was left out.' : r.lost + ' supports or loads are not on the structure and were left out.', null, null, 'warn', 6000);
     else if (r.maxDisp > 0.2 * r.diag) toast('This moves a lot for its size. The method assumes small movements, so treat the numbers as rough.', null, null, 'warn', 6000);
   }
+  /* ---------- vibration modes ---------- */
+  var modeLoop = 0;
+  function runModes() {
+    var raf = window.requestAnimationFrame;
+    if (!raf || modeLoop) return;
+    var last = null;
+    modeLoop = raf(function tick(t) {
+      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden) { modeLoop = 0; return; }   // nothing to animate, or a sheet covers it
+      if (last !== null) ui.phase += Math.max(0, Math.min(0.1, (t - last) / 1000)) * 2 * PI / MODE_BEAT;
+      last = t; draw();
+      modeLoop = raf(tick);
+    });
+  }
+  function showMode(i) {
+    var R = ui.modes; if (!R) return;
+    var n = R.modes.length; ui.mi = ((i % n) + n) % n;
+    syncAll(); modeDetails(R); draw(); runModes();
+  }
+  function doModes(keep) {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (ui.pending) applyPending(ui.pending.guess);
+    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.rho > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
+    var r;
+    try { r = FEM.modes({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho }, NMODES); }
+    catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
+    if (!r.ok) {
+      if (ui.mode === 'modes') setMode(ui.lastEdit || 'draw');      // the modes on screen no longer belong to these values
+      toast(r.msg, null, null, 'warn', 6500);
+      if (r.at) { ui.flash = { p: r.at, until: Date.now() + 4000 }; setTimeout(draw, 4100); }
+      draw(); return;
+    }
+    hideToast();
+    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; r.rho = cfg.rho;
+    keep = keep === true && !!ui.modes;
+    ui.modes = r; ui.result = null; ui.readout = null;
+    ui.mi = keep && ui.mi < r.modes.length ? ui.mi : 0;
+    if (!keep) { ui.play = true; ui.mAmp = 1; ui.phase = 0; }
+    ui.mode = 'modes'; syncAll(); resize(); modeDetails(r); draw(); runModes();
+    var notes = [], warn = false;
+    if (r.lost) { notes.push(r.lost === 1 ? '1 support is not on the structure and was left out.' : r.lost + ' supports are not on the structure and were left out.'); warn = true; }
+    if (!r.converged) { notes.push(r.cut ? SLOW : ROUGH); warn = true; }
+    if (!cfg.rhoSet) { notes.push('No density was saved with this section, so ' + trim(cfg.rho, 1) + ' kg/m\u00b3 is used. You can change it in the menu.'); cfg.rhoSet = true; save(); }
+    if (r.nrig && !keep) notes.push(S.supports.length ? 'Not fully held: ' + freeText(r.nrig) + ' left out of the list.' : 'No supports, so these are the modes of the structure floating free. ' + freeText(r.nrig) + ' left out of the list.');
+    if (notes.length) toast(notes.join(' '), null, null, warn ? 'warn' : '', 4000 + 2500 * notes.length);
+  }
+  var ROUGH = 'Rounding limits how exactly this sketch can be solved, so the frequencies marked \u2248 are rough.';
+  var SLOW = 'This sketch is large or has many members that are nearly alike, so the frequencies marked \u2248 are rough.';
+  function freeText(n) { return n === 1 ? '1 free-body motion at 0 Hz is' : n + ' free-body motions at 0 Hz are'; }
+  function modeDetails(r) {
+    var h = '<p>Lowest natural frequencies. Tap a row to watch that mode.</p>';
+    h += '<table><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>&omega; rad/s</th></tr>';
+    r.modes.forEach(function (m, i) {
+      h += '<tr class="pick' + (i === ui.mi ? ' cur' : '') + '" data-mi="' + i + '"><td>' + (i + 1) + '</td><td>' + fHz(m) + '</td><td>' + (m.rough ? '' : f4(m.T)) + '</td><td>' + (m.rough ? '' : f4(m.w)) + '</td></tr>';
+    });
+    h += '</table>';
+    if (!r.converged) h += '<p class="warn">' + (r.cut ? SLOW : ROUGH + ' Very short pieces next to long ones, or a very thin section, cause this.') + '</p>';
+    if (r.nrig) h += '<p>This sketch is not fully held, so it can also move without bending. ' + freeText(r.nrig) + ' left out of the list.</p>';
+    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, density ' + trim(r.rho, 1) + ' kg/m&sup3; for every member. Total mass ' + f4(r.mass) + ' kg.</p>';
+    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members come out somewhat too high. Four figures are shown, and the last one can be off by a unit or two.</p>';
+    $('detTitle').textContent = 'Vibration modes'; $('detBody').innerHTML = h;
+  }
   function details(r) {
+    $('detTitle').textContent = 'Results';
     var h = '<p>Largest movement</p><div class="big">' + f3(r.maxDisp * 1e3) + ' mm</div>';
     h += '<p>at x = ' + trim(r.maxAt[0], 2) + ' m, y = ' + trim(r.maxAt[1], 2) + ' m. The drawing shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     h += '<h3>Support reactions</h3><table><tr><th>Support at (x, y) m</th><th>Rx kN</th><th>Ry kN</th><th>M kN·m</th></tr>';
@@ -706,7 +824,7 @@
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
-  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; }
+  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
   var ringPts = FEM.circlePts([0, 0], 1.5, 64, -PI / 2); ringPts[0] = [0, -1.5]; ringPts[32] = [0, 1.5];
   var EX = {
     cantilever: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [4, 0]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }],
@@ -721,7 +839,7 @@
     ui.pending = null; hideFit();
     commit(function () { S = JSON.parse(JSON.stringify(ex)); });
     closeSheets(); setMode('draw'); zoomFit(); draw();
-    toast('Example loaded. Press Solve to see it deform.', 'Undo', doUndo);
+    toast('Example loaded. Press Solve to see it deform, or Modes to see it vibrate.', 'Undo', doUndo);
   }
   function bind() {
     cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
@@ -732,6 +850,18 @@
     ['gesturestart', 'gesturechange'].forEach(function (n) { document.addEventListener(n, function (e) { e.preventDefault(); }); });
     each('#tools button[data-mode]', function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); }); });
     $('bSolve').addEventListener('click', doSolve);
+    $('bModes').addEventListener('click', function () { doModes(false); });
+    $('bModePrev').addEventListener('click', function () { showMode(ui.mi - 1); });
+    $('bModeNext').addEventListener('click', function () { showMode(ui.mi + 1); });
+    $('bAmpUp').addEventListener('click', function () { ui.mAmp = Math.min(20, niceStep(ui.mAmp, true)); syncAll(); draw(); });
+    $('bAmpDown').addEventListener('click', function () { ui.mAmp = Math.max(0.1, niceStep(ui.mAmp, false)); syncAll(); draw(); });
+    $('bPlay').addEventListener('click', function () { ui.play = !ui.play; if (ui.play) ui.phase = PI / 2; syncAll(); draw(); runModes(); });   // held = shown at full swing, so moving again starts from there
+    $('bModeList').addEventListener('click', function () { if (ui.modes) { modeDetails(ui.modes); openSheet('details'); } });
+    $('detBody').addEventListener('click', function (e) {
+      var el = e.target;
+      while (el && el !== this && !(el.getAttribute && el.getAttribute('data-mi') !== null)) el = el.parentNode;
+      if (el && el !== this && ui.modes) { closeSheets(); showMode(+el.getAttribute('data-mi')); }
+    });
     $('bUndo').addEventListener('click', doUndo); $('bRedo').addEventListener('click', doRedo);
     $('bFit').addEventListener('click', function () { zoomFit(); draw(); });
     $('bMenu').addEventListener('click', function () { syncAll(); openSheet('menu'); });
@@ -752,9 +882,10 @@
     var sel = $('preset');
     PRESETS.forEach(function (p, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = p[0]; sel.appendChild(o); });
     var oc = document.createElement('option'); oc.value = '-1'; oc.textContent = 'Custom values'; sel.appendChild(oc);
-    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; save(); syncAll(); if (ui.mode === 'result') doSolve(); } });
-    [['inE', 'E'], ['inA', 'A'], ['inI', 'I']].forEach(function (q) {
-      $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0) { cfg[q[1]] = v; save(); } syncAll(); if (v > 0 && ui.mode === 'result') doSolve(); });
+    function again(massOnly) { if (ui.mode === 'modes') doModes(true); else if (ui.mode === 'result' && !massOnly) doSolve(); }   // a result on screen follows the new values; density plays no part in the static one
+    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; cfg.rho = p[4]; cfg.rhoSet = true; save(); syncAll(); again(); } });
+    [['inE', 'E'], ['inA', 'A'], ['inI', 'I'], ['inRho', 'rho']].forEach(function (q) {
+      $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0 && isFinite(v)) { cfg[q[1]] = v; if (q[1] === 'rho') cfg.rhoSet = true; save(); } syncAll(); if (v > 0 && isFinite(v)) again(q[1] === 'rho'); });
     });
     $('swAsk').addEventListener('change', function () { cfg.askFit = this.checked; save(); });
     $('swSnap').addEventListener('change', function () { setSnap(this.checked); });

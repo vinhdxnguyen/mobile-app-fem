@@ -43,11 +43,14 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 .stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .stepper button{width:42px;min-height:40px;border:0;background:var(--chip);font-size:20px}
 .stepper span{min-width:62px;text-align:center;font-size:14px;padding:0 4px}
+.stepper span.wide{min-width:92px}
+.stepper button:disabled{opacity:.3}
 #tools{flex:0 0 auto;display:flex;gap:2px;background:var(--panel);border-top:1px solid var(--line);padding:6px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px));padding-left:calc(6px + env(safe-area-inset-left,0px));padding-right:calc(6px + env(safe-area-inset-right,0px))}
 #tools button{flex:1 1 0;min-width:0;min-height:54px;border:0;background:transparent;color:var(--muted);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;padding:0}
 #tools button.on{color:var(--accent);background:var(--accent-soft)}
 #tools #bSolve{background:var(--accent);color:var(--on-accent);font-weight:600}
 #tools #bSolve svg{fill:currentColor;stroke:none}
+#tools #bModes{color:var(--accent);font-weight:600}
 #backdrop{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.4);z-index:20}
 .sheet{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:560px;max-height:88%;overflow:auto;-webkit-overflow-scrolling:touch;background:var(--panel);border-radius:16px 16px 0 0;z-index:21;padding:14px 16px calc(20px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
 .sheet .head{display:flex;align-items:center;margin-bottom:4px}
@@ -61,7 +64,7 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 .field>span:first-child{flex:1 1 auto}
 .field input{width:104px;text-align:right}
 .field select{min-width:150px}
-.field .u{width:42px;color:var(--muted);font-size:13.5px}
+.field .u{width:42px;color:var(--muted);font-size:13.5px;white-space:nowrap}
 .switch{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:15px;min-height:40px}
 .switch span{flex:1 1 auto}
 .switch input{width:22px;height:22px}
@@ -70,6 +73,10 @@ td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right;font-
 th{color:var(--muted);font-size:12.5px}
 th:first-child,td:first-child{text-align:left}
 .big{font-size:22px;font-weight:650;margin:2px 0}
+tr.pick td{padding-top:11px;padding-bottom:11px;cursor:pointer}
+tr.cur td{color:var(--accent);font-weight:650}
+.sheet p.warn{color:#b45309;font-weight:600}
+@media (prefers-color-scheme:dark){.sheet p.warn{color:#fbbf24}}
 #err{position:fixed;left:8px;right:8px;top:8px;z-index:50;background:#7f1d1d;color:#fff;padding:10px 12px;border-radius:10px;font-size:13px}
 
 @media (orientation:landscape) and (max-height:500px){#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}

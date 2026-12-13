@@ -86,5 +86,6 @@ console.log('built', single.length, 'bytes');
   const { execFileSync } = require('child_process');
   const zip = path.join(out, 'fem-sketch-github.zip');
   try { fs.unlinkSync(zip); } catch (e) { /* first build */ }
+  fs.copyFileSync(path.join(__dirname, 'site-README.md'), path.join(out, 'pwa', 'README.md'));   // the how-to that travels with the six files
   execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'README.md'], { cwd: path.join(out, 'pwa') });
 })();

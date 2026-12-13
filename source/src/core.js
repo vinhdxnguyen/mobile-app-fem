@@ -1,5 +1,5 @@
-/* FEM Sketch core: shape fitting, meshing and a 2D frame solver.
-   Pure functions, no DOM. Units inside solve(): metres, newtons, pascals. */
+/* FEM Sketch core: shape fitting, meshing, a 2D frame solver and its vibration modes.
+   Pure functions, no DOM. Units inside solve() and modes(): metres, newtons, pascals, kilograms. */
 var FEM = (function () {
   'use strict';
   var hyp = Math.hypot, PI = Math.PI;
@@ -269,7 +269,7 @@ var FEM = (function () {
   }
 
   /* ---------- mesh ---------- */
-  function buildMesh(model) {
+  function buildMesh(model, fine) {
     var G = buildSegs(model.prims), segs = G.segs, tol = G.tol, mt = 30 * tol, tolA = 20 * tol;
     crossAll(segs, tol);
     function attach(x, y) {
@@ -305,10 +305,12 @@ var FEM = (function () {
       var s = segs[si], ts = s.splits.slice().sort(function (x, y) { return x - y; }), u = [0], e = mt / s.L;
       for (k = 0; k < ts.length; k++) if (ts[k] > u[u.length - 1] + e && ts[k] < 1 - e) u.push(ts[k]);
       u.push(1);
-      var hmax = s.kind === 'line' || s.kind === 'free' ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
+      var straight = s.kind === 'line' || s.kind === 'free';
+      var hmax = fine ? G.diag / 32 : straight ? G.diag / 8 : Infinity;   // same pieces get the same cuts, so members drawn on top of each other are seen as one
       for (k = 0; k < u.length - 1; k++) {
         var t0 = u[k], t1 = u[k + 1], len = (t1 - t0) * s.L;
         var nsub = isFinite(hmax) && hmax > 0 ? Math.max(1, Math.ceil(len / hmax - 1e-6)) : 1;
+        if (fine && straight && s.m <= 8) nsub = Math.max(nsub, len >= G.diag / 50 ? 4 : len >= G.diag / 200 ? 2 : 1);   // a short member still needs a few pieces to bend in its own modes
         var prev = getNode(s.a[0] + (s.b[0] - s.a[0]) * t0, s.a[1] + (s.b[1] - s.a[1]) * t0);
         for (var q = 1; q <= nsub; q++) {
           var t = q === nsub ? t1 : t0 + (t1 - t0) * q / nsub;
@@ -373,18 +375,15 @@ var FEM = (function () {
     noload: 'Add a load: choose Load, then tap a point for a point load or a member for a surface load.',
     unstable: 'The structure can still slide or spin freely, so it has no single answer. Add a clamp, or more supports.',
     floating: 'One part of the sketch is not joined to anything that is supported. Join it to the rest, or give it its own support.',
-    illcond: 'This sketch mixes very large and very small or very thin parts, so the numbers cannot be trusted. Remove tiny pieces or use a stiffer section.'
+    illcond: 'This sketch mixes very large and very small or very thin parts, so the numbers cannot be trusted. Remove tiny pieces or use a stiffer section.',
+    nomove: 'Every point of this sketch is held, so nothing is left to vibrate. Remove a support.',
+    toobig: 'This sketch is too large, or has too many members that are nearly alike, to work out its vibration modes here. Try a simpler sketch.'
   };
   function fail(code, at) { return { ok: false, error: code, msg: MSG[code], at: at || null }; }
 
-  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴)} */
-  function solve(model) {
-    if (!model.prims.length) return fail('empty');
-    var mesh = buildMesh(model), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;
-    if (!elems.length) return fail('empty');
-    var E = model.E, A = model.A, I = model.I, ND = 3 * N;
-
-    var fix = new Uint8Array(ND), nfix = 0, sup = [], lost = 0;
+  /* Supports as held movements, three per node: x, y and turning. */
+  function holds(model, mesh) {
+    var fix = new Uint8Array(3 * mesh.nodes.length), sup = [], lost = 0, nfix = 0, i;
     for (i = 0; i < model.supports.length; i++) {
       var sp = model.supports[i], n = mesh.find(sp.x, sp.y);
       if (n < 0) { lost++; continue; }
@@ -394,8 +393,210 @@ var FEM = (function () {
       if (sp.type === 'rollerY') fix[3 * n + 1] = 1;
       if (sp.type === 'rollerX') fix[3 * n] = 1;
     }
-    for (i = 0; i < ND; i++) nfix += fix[i];
-    if (!nfix) return fail('nosupport');
+    for (i = 0; i < fix.length; i++) nfix += fix[i];
+    return { fix: fix, sup: sup, lost: lost, nfix: nfix };
+  }
+
+  /* Every joint is rigid, so a piece can only move as a whole. Counts the ways the pieces can still slide or spin,
+     and remembers the first piece that can. */
+  function looseness(mesh, fix) {
+    var nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, par = new Int32Array(N), i, j, k, free = 0, bad = null, loose = [];
+    for (i = 0; i < N; i++) par[i] = i;
+    function root(a0) { while (par[a0] !== a0) { par[a0] = par[par[a0]]; a0 = par[a0]; } return a0; }
+    for (j = 0; j < elems.length; j++) { var ra = root(elems[j].a), rb = root(elems[j].b); if (ra !== rb) par[ra] = rb; }
+    var pieces = {}, pk;
+    for (i = 0; i < N; i++) { pk = root(i); (pieces[pk] || (pieces[pk] = [])).push(i); }
+    for (pk in pieces) {
+      var mem = pieces[pk], basis = [], x0 = nodes[mem[0]].x, y0 = nodes[mem[0]].y, held = 0, freeNode = -1, sc = mesh.diag;
+      for (i = 0; i < mem.length; i++) {
+        var mn = mem[i], rows = [];
+        if (fix[3 * mn]) rows.push([1, 0, -(nodes[mn].y - y0) / sc]);
+        if (fix[3 * mn + 1]) rows.push([0, 1, (nodes[mn].x - x0) / sc]);
+        if (fix[3 * mn + 2]) rows.push([0, 0, 1]);
+        if (!rows.length && freeNode < 0) freeNode = mn;
+        held += rows.length;
+        for (k = 0; k < rows.length && basis.length < 3; k++) {
+          var rw = rows[k], bi;
+          for (bi = 0; bi < basis.length; bi++) { var dp = rw[0] * basis[bi][0] + rw[1] * basis[bi][1] + rw[2] * basis[bi][2]; rw[0] -= dp * basis[bi][0]; rw[1] -= dp * basis[bi][1]; rw[2] -= dp * basis[bi][2]; }
+          var rn = Math.sqrt(rw[0] * rw[0] + rw[1] * rw[1] + rw[2] * rw[2]);
+          if (rn > 1e-7) basis.push([rw[0] / rn, rw[1] / rn, rw[2] / rn]);
+        }
+      }
+      if (basis.length < 3) {
+        free += 3 - basis.length; loose.push({ mem: mem, x0: x0, y0: y0, sc: sc, basis: basis });
+        if (!bad) { var fnode = nodes[freeNode >= 0 ? freeNode : mem[0]]; bad = { code: held ? 'unstable' : 'floating', at: [fnode.x, fnode.y] }; }
+      }
+    }
+    return { free: free, bad: bad, loose: loose };
+  }
+
+  /* The free-body motions that the loose pieces still have, as arrays over the unknowns, orthonormal in the mass sense (R, with MR = M R),
+     and for each of them one unknown to hold still so that the stiffness can be factored (hold). Null when they cannot be built. */
+  function freeMotions(mesh, loose, eq, neq, M, bw) {
+    var nodes = mesh.nodes, R = [], MR = [], hold = [], p, i, k, c, cc, d, pass;
+    function dot(u, v) { var t = 0; for (var z = 0; z < neq; z++) t += u[z] * v[z]; return t; }
+    for (p = 0; p < loose.length; p++) {
+      var L = loose[p], all = L.basis.slice(), vecs = [], need = 3 - L.basis.length;
+      while (vecs.length < need) {                      // directions (slide x, slide y, spin) that no support of this piece stops
+        var best = null, bestN = 0;
+        for (c = 0; c < 3; c++) {
+          var v = [0, 0, 0]; v[c] = 1;
+          for (pass = 0; pass < 2; pass++) for (k = 0; k < all.length; k++) { d = v[0] * all[k][0] + v[1] * all[k][1] + v[2] * all[k][2]; v[0] -= d * all[k][0]; v[1] -= d * all[k][1]; v[2] -= d * all[k][2]; }
+          var vn = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+          if (vn > bestN) { bestN = vn; best = [v[0] / vn, v[1] / vn, v[2] / vn]; }
+        }
+        if (!best) return null;
+        vecs.push(best); all.push(best);
+      }
+      var eqs = [], scl = [], cols = [], work = [], base = R.length;
+      for (i = 0; i < L.mem.length; i++) for (k = 0; k < 3; k++) { var e = eq[3 * L.mem[i] + k]; if (e >= 0) { eqs.push(e); scl.push(k === 2 ? L.sc : 1); } }
+      for (c = 0; c < need; c++) {
+        var r = new Float64Array(neq), ta = vecs[c][0], tb = vecs[c][1], tw = vecs[c][2] / L.sc;
+        for (i = 0; i < L.mem.length; i++) {
+          var nd = L.mem[i], e0 = eq[3 * nd], e1 = eq[3 * nd + 1], e2 = eq[3 * nd + 2];
+          if (e0 >= 0) r[e0] = ta - tw * (nodes[nd].y - L.y0);
+          if (e1 >= 0) r[e1] = tb + tw * (nodes[nd].x - L.x0);
+          if (e2 >= 0) r[e2] = tw;
+        }
+        cols.push(r); work.push(Float64Array.from(r));
+      }
+      for (c = 0; c < need; c++) {                      // the unknowns to hold: largest entries first, as in elimination with full pivoting
+        var bi = -1, bc = -1, bv = 0;
+        for (cc = c; cc < need; cc++) for (i = 0; i < eqs.length; i++) { var val = Math.abs(work[cc][eqs[i]]) * scl[i]; if (val > bv) { bv = val; bi = i; bc = cc; } }
+        if (bi < 0) return null;
+        var sw = work[c]; work[c] = work[bc]; work[bc] = sw;
+        var pe = eqs[bi], pv = work[c][pe];
+        hold.push(pe);
+        for (cc = c + 1; cc < need; cc++) { var fq = work[cc][pe] / pv; for (i = 0; i < eqs.length; i++) work[cc][eqs[i]] -= fq * work[c][eqs[i]]; work[cc][pe] = 0; }
+      }
+      for (c = 0; c < need; c++) {
+        var rc = cols[c], mr = new Float64Array(neq);
+        for (pass = 0; pass < 2; pass++) for (k = base; k < R.length; k++) { d = dot(rc, MR[k]); var rk = R[k]; for (i = 0; i < eqs.length; i++) rc[eqs[i]] -= d * rk[eqs[i]]; }
+        mulBand(M, neq, bw, rc, mr);
+        var nn = dot(rc, mr);
+        if (!(nn > 0) || !isFinite(nn)) return null;
+        nn = 1 / Math.sqrt(nn);
+        for (i = 0; i < neq; i++) { rc[i] *= nn; mr[i] *= nn; }
+        R.push(rc); MR.push(mr);
+      }
+    }
+    return { R: R, MR: MR, hold: hold };
+  }
+
+  function dofsOf(el, dof) { dof[0] = 3 * el.a; dof[1] = dof[0] + 1; dof[2] = dof[0] + 2; dof[3] = 3 * el.b; dof[4] = dof[3] + 1; dof[5] = dof[3] + 2; }
+
+  /* Global 6x6 consistent mass of a frame element (no rotary inertia of the section), row-major array of 36. */
+  function elemM(el, rhoA) {
+    var L = el.L, c = el.c, s = el.s, m = rhoA * L, k = m / 420, ml = new Float64Array(36), T = new Float64Array(36), tmp = new Float64Array(36), out = new Float64Array(36), i, j, q, acc;
+    function set(r, cc, v) { ml[r * 6 + cc] = v; ml[cc * 6 + r] = v; }
+    set(0, 0, m / 3); set(3, 3, m / 3); set(0, 3, m / 6);
+    set(1, 1, 156 * k); set(1, 2, 22 * L * k); set(1, 4, 54 * k); set(1, 5, -13 * L * k);
+    set(2, 2, 4 * L * L * k); set(2, 4, 13 * L * k); set(2, 5, -3 * L * L * k);
+    set(4, 4, 156 * k); set(4, 5, -22 * L * k); set(5, 5, 4 * L * L * k);
+    T[0] = c; T[1] = s; T[6] = -s; T[7] = c; T[14] = 1; T[21] = c; T[22] = s; T[27] = -s; T[28] = c; T[35] = 1;
+    for (i = 0; i < 6; i++) for (j = 0; j < 6; j++) { acc = 0; for (q = 0; q < 6; q++) acc += ml[i * 6 + q] * T[q * 6 + j]; tmp[i * 6 + j] = acc; }
+    for (i = 0; i < 6; i++) for (j = 0; j < 6; j++) { acc = 0; for (q = 0; q < 6; q++) acc += T[q * 6 + i] * tmp[q * 6 + j]; out[i * 6 + j] = acc; }
+    return out;
+  }
+
+  /* Numbers the free movements and builds the banded matrices (lower band, row-major): stiffness always, mass when rhoA is given. */
+  function assemble(mesh, fix, E, A, I, rhoA) {
+    var elems = mesh.elems, N = mesh.nodes.length, ND = 3 * N, i, j, k, el, a2, b2;
+    var order = rcmOrder(N, elems), eq = new Int32Array(ND).fill(-1), neq = 0;
+    for (i = 0; i < N; i++) { var nd = order[i]; for (k = 0; k < 3; k++) if (!fix[3 * nd + k]) eq[3 * nd + k] = neq++; }
+    var bw = 0, dof = [0, 0, 0, 0, 0, 0];
+    for (j = 0; j < elems.length; j++) {
+      if (elems[j].dup) continue; dofsOf(elems[j], dof);
+      var lo = Infinity, hi = -Infinity;
+      for (k = 0; k < 6; k++) { var q = eq[dof[k]]; if (q >= 0) { if (q < lo) lo = q; if (q > hi) hi = q; } }
+      if (hi - lo > bw) bw = hi - lo;
+    }
+    var W = bw + 1, K = new Float64Array(neq * W), M = rhoA ? new Float64Array(neq * W) : null;
+    for (j = 0; j < elems.length; j++) {
+      el = elems[j]; if (el.dup) continue; dofsOf(el, dof);
+      var ke = elemK(el, E, A, I), me = M ? elemM(el, rhoA) : null;
+      for (a2 = 0; a2 < 6; a2++) {
+        var I1 = eq[dof[a2]]; if (I1 < 0) continue;
+        for (b2 = 0; b2 < 6; b2++) {
+          var J1 = eq[dof[b2]]; if (J1 < 0 || J1 > I1) continue;
+          K[I1 * W + J1 - I1 + bw] += ke[a2 * 6 + b2];
+          if (M) M[I1 * W + J1 - I1 + bw] += me[a2 * 6 + b2];
+        }
+      }
+    }
+    var nodeOfEq = new Int32Array(neq);
+    for (i = 0; i < ND; i++) if (eq[i] >= 0) nodeOfEq[eq[i]] = (i / 3) | 0;
+    return { eq: eq, neq: neq, bw: bw, K: K, M: M, nodeOfEq: nodeOfEq };
+  }
+
+  /* Banded Cholesky in place. Returns -1, or the row where the matrix stopped being safely positive. d0 = its diagonal before. */
+  function cholBand(K, neq, bw, d0) {
+    var W = bw + 1, i, j, k;
+    for (j = 0; j < neq; j++) {
+      var sum = K[j * W + bw], k0 = Math.max(0, j - bw), l;
+      for (k = k0; k < j; k++) { l = K[j * W + k - j + bw]; sum -= l * l; }
+      if (!(sum > 1e-13 * d0[j])) return j;
+      var ljj = Math.sqrt(sum); K[j * W + bw] = ljj;
+      var iMax = Math.min(neq - 1, j + bw);
+      for (i = j + 1; i <= iMax; i++) {
+        var s2 = K[i * W + j - i + bw], kk0 = Math.max(k0, i - bw);
+        for (k = kk0; k < j; k++) s2 -= K[i * W + k - i + bw] * K[j * W + k - j + bw];
+        K[i * W + j - i + bw] = s2 / ljj;
+      }
+    }
+    return -1;
+  }
+  /* Solves with the factor from cholBand, in place. */
+  function solveBand(K, neq, bw, x) {
+    var W = bw + 1, i, k;
+    for (i = 0; i < neq; i++) {
+      var s3 = x[i];
+      for (k = Math.max(0, i - bw); k < i; k++) s3 -= K[i * W + k - i + bw] * x[k];
+      x[i] = s3 / K[i * W + bw];
+    }
+    for (i = neq - 1; i >= 0; i--) {
+      var s4 = x[i], kMax = Math.min(neq - 1, i + bw);
+      for (k = i + 1; k <= kMax; k++) s4 -= K[k * W + i - k + bw] * x[k];
+      x[i] = s4 / K[i * W + bw];
+    }
+  }
+  /* y = A x for a symmetric banded matrix (unfactored). */
+  function mulBand(Ab, neq, bw, x, y) {
+    var W = bw + 1, i, k;
+    for (i = 0; i < neq; i++) y[i] = 0;
+    for (i = 0; i < neq; i++) {
+      var s = Ab[i * W + bw] * x[i], xi = x[i], row = i * W - i + bw;
+      for (k = Math.max(0, i - bw); k < i; k++) { var a = Ab[row + k]; s += a * x[k]; y[k] += a * xi; }
+      y[i] += s;
+    }
+  }
+
+  /* The moved shape sampled along one element: [x, y, dx, dy, size] at NS + 1 points. */
+  function sampleElem(el, nodes, U, dof, E, A, I, NS) {
+    var c = el.c, s = el.s, Le = el.L, k, sm = [];
+    var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
+    var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
+    var na = nodes[el.a], nb = nodes[el.b];
+    for (k = 0; k <= NS; k++) {
+      var xi = k / NS, x2 = xi * xi, x3 = x2 * xi;
+      var v = (1 - 3 * x2 + 2 * x3) * v1 + Le * (xi - 2 * x2 + x3) * r1 + (3 * x2 - 2 * x3) * v2 + Le * (x3 - x2) * r2
+        + el.q * Le * Le * Le * Le * x2 * (1 - xi) * (1 - xi) / (24 * E * I);
+      var uu = (1 - xi) * u1 + xi * u2 + el.p * Le * Le * xi * (1 - xi) / (2 * E * A);
+      var dx = uu * c - v * s, dy = uu * s + v * c;
+      sm.push([na.x + (nb.x - na.x) * xi, na.y + (nb.y - na.y) * xi, dx, dy, hyp(dx, dy)]);
+    }
+    return sm;
+  }
+
+  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴)} */
+  function solve(model) {
+    if (!model.prims.length) return fail('empty');
+    var mesh = buildMesh(model), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;
+    if (!elems.length) return fail('empty');
+    var E = model.E, A = model.A, I = model.I, ND = 3 * N;
+
+    var H = holds(model, mesh), fix = H.fix, sup = H.sup, lost = H.lost;
+    if (!H.nfix) return fail('nosupport');
 
     var F = new Float64Array(ND), any = false, sumFx = 0, sumFy = 0;
     for (i = 0; i < model.ploads.length; i++) {
@@ -430,79 +631,17 @@ var FEM = (function () {
     }
     if (!any) return fail('noload');
 
-    /* Every joint is rigid, so a piece can only move as a whole: check that its supports stop sliding both ways and spinning. */
-    var par = new Int32Array(N);
-    for (i = 0; i < N; i++) par[i] = i;
-    function root(a0) { while (par[a0] !== a0) { par[a0] = par[par[a0]]; a0 = par[a0]; } return a0; }
-    for (j = 0; j < elems.length; j++) { var ra = root(elems[j].a), rb = root(elems[j].b); if (ra !== rb) par[ra] = rb; }
-    var pieces = {}, pk;
-    for (i = 0; i < N; i++) { pk = root(i); (pieces[pk] || (pieces[pk] = [])).push(i); }
-    for (pk in pieces) {
-      var mem = pieces[pk], basis = [], x0 = nodes[mem[0]].x, y0 = nodes[mem[0]].y, held = 0, freeNode = -1, sc = mesh.diag;
-      for (i = 0; i < mem.length; i++) {
-        var mn = mem[i], rows = [];
-        if (fix[3 * mn]) rows.push([1, 0, -(nodes[mn].y - y0) / sc]);
-        if (fix[3 * mn + 1]) rows.push([0, 1, (nodes[mn].x - x0) / sc]);
-        if (fix[3 * mn + 2]) rows.push([0, 0, 1]);
-        if (!rows.length && freeNode < 0) freeNode = mn;
-        held += rows.length;
-        for (k = 0; k < rows.length && basis.length < 3; k++) {
-          var rw = rows[k], bi;
-          for (bi = 0; bi < basis.length; bi++) { var dp = rw[0] * basis[bi][0] + rw[1] * basis[bi][1] + rw[2] * basis[bi][2]; rw[0] -= dp * basis[bi][0]; rw[1] -= dp * basis[bi][1]; rw[2] -= dp * basis[bi][2]; }
-          var rn = Math.sqrt(rw[0] * rw[0] + rw[1] * rw[1] + rw[2] * rw[2]);
-          if (rn > 1e-7) basis.push([rw[0] / rn, rw[1] / rn, rw[2] / rn]);
-        }
-      }
-      if (basis.length < 3) { var fnode = nodes[freeNode >= 0 ? freeNode : mem[0]]; return fail(held ? 'unstable' : 'floating', [fnode.x, fnode.y]); }
-    }
+    var loose = looseness(mesh, fix);
+    if (loose.bad) return fail(loose.bad.code, loose.bad.at);
 
-    var order = rcmOrder(N, elems), eq = new Int32Array(ND).fill(-1), neq = 0;
-    for (i = 0; i < N; i++) { var nd = order[i]; for (k = 0; k < 3; k++) if (!fix[3 * nd + k]) eq[3 * nd + k] = neq++; }
+    var S = assemble(mesh, fix, E, A, I, 0), eq = S.eq, neq = S.neq, bw = S.bw, W = bw + 1, K = S.K, a2, b2, dof = [0, 0, 0, 0, 0, 0];
     if (!neq) return fail('noload');
-    var bw = 0, dof = [0, 0, 0, 0, 0, 0];
-    function dofs(e2) { dof[0] = 3 * e2.a; dof[1] = dof[0] + 1; dof[2] = dof[0] + 2; dof[3] = 3 * e2.b; dof[4] = dof[3] + 1; dof[5] = dof[3] + 2; }
-    for (j = 0; j < elems.length; j++) {
-      if (elems[j].dup) continue; dofs(elems[j]);
-      var lo = Infinity, hi = -Infinity;
-      for (k = 0; k < 6; k++) { var q = eq[dof[k]]; if (q >= 0) { if (q < lo) lo = q; if (q > hi) hi = q; } }
-      if (hi - lo > bw) bw = hi - lo;
-    }
-    var W = bw + 1, K = new Float64Array(neq * W), a2, b2;
-    for (j = 0; j < elems.length; j++) {
-      el = elems[j]; if (el.dup) continue; dofs(el);
-      var ke = elemK(el, E, A, I);
-      for (a2 = 0; a2 < 6; a2++) {
-        var I1 = eq[dof[a2]]; if (I1 < 0) continue;
-        for (b2 = 0; b2 < 6; b2++) { var J1 = eq[dof[b2]]; if (J1 < 0 || J1 > I1) continue; K[I1 * W + J1 - I1 + bw] += ke[a2 * 6 + b2]; }
-      }
-    }
-    var x = new Float64Array(neq), d0 = new Float64Array(neq), nodeOfEq = new Int32Array(neq);
-    for (i = 0; i < ND; i++) if (eq[i] >= 0) { x[eq[i]] = F[i]; nodeOfEq[eq[i]] = (i / 3) | 0; }
+    var x = new Float64Array(neq), d0 = new Float64Array(neq);
+    for (i = 0; i < ND; i++) if (eq[i] >= 0) x[eq[i]] = F[i];
     for (i = 0; i < neq; i++) d0[i] = K[i * W + bw];
-
-    /* banded Cholesky, in place */
-    for (j = 0; j < neq; j++) {
-      var sum = K[j * W + bw], k0 = Math.max(0, j - bw), l;
-      for (k = k0; k < j; k++) { l = K[j * W + k - j + bw]; sum -= l * l; }
-      if (!(sum > 1e-13 * d0[j])) { var bn = nodes[nodeOfEq[j]]; return fail('illcond', [bn.x, bn.y]); }
-      var ljj = Math.sqrt(sum); K[j * W + bw] = ljj;
-      var iMax = Math.min(neq - 1, j + bw);
-      for (i = j + 1; i <= iMax; i++) {
-        var s2 = K[i * W + j - i + bw], kk0 = Math.max(k0, i - bw);
-        for (k = kk0; k < j; k++) s2 -= K[i * W + k - i + bw] * K[j * W + k - j + bw];
-        K[i * W + j - i + bw] = s2 / ljj;
-      }
-    }
-    for (i = 0; i < neq; i++) {
-      var s3 = x[i];
-      for (k = Math.max(0, i - bw); k < i; k++) s3 -= K[i * W + k - i + bw] * x[k];
-      x[i] = s3 / K[i * W + bw];
-    }
-    for (i = neq - 1; i >= 0; i--) {
-      var s4 = x[i], kMax = Math.min(neq - 1, i + bw);
-      for (k = i + 1; k <= kMax; k++) s4 -= K[k * W + i - k + bw] * x[k];
-      x[i] = s4 / K[i * W + bw];
-    }
+    var badRow = cholBand(K, neq, bw, d0);
+    if (badRow >= 0) { var bn = nodes[S.nodeOfEq[badRow]]; return fail('illcond', [bn.x, bn.y]); }
+    solveBand(K, neq, bw, x);
     var U = new Float64Array(ND), maxNode = 0;
     for (i = 0; i < ND; i++) if (eq[i] >= 0) U[i] = x[eq[i]];
     for (i = 0; i < N; i++) { var mg = hyp(U[3 * i], U[3 * i + 1]); if (!(mg <= maxNode)) maxNode = mg; }
@@ -511,23 +650,11 @@ var FEM = (function () {
     /* reactions, and the deformed shape sampled along every element */
     var Gf = new Float64Array(ND), NS = 8, maxDisp = 0, maxAt = [nodes[0].x, nodes[0].y], maxVec = [0, 0];
     for (j = 0; j < elems.length; j++) {
-      el = elems[j]; if (el.dup) continue; dofs(el);
+      el = elems[j]; if (el.dup) continue; dofsOf(el, dof);
       var ke2 = elemK(el, E, A, I);
       for (a2 = 0; a2 < 6; a2++) { var acc = 0; for (b2 = 0; b2 < 6; b2++) acc += ke2[a2 * 6 + b2] * U[dof[b2]]; Gf[dof[a2]] += acc; }
-      var c = el.c, s = el.s, Le = el.L;
-      var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
-      var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
-      var na = nodes[el.a], nb = nodes[el.b], sm = [];
-      for (k = 0; k <= NS; k++) {
-        var xi = k / NS, x2 = xi * xi, x3 = x2 * xi;
-        var v = (1 - 3 * x2 + 2 * x3) * v1 + Le * (xi - 2 * x2 + x3) * r1 + (3 * x2 - 2 * x3) * v2 + Le * (x3 - x2) * r2
-          + el.q * Le * Le * Le * Le * x2 * (1 - xi) * (1 - xi) / (24 * E * I);
-        var uu = (1 - xi) * u1 + xi * u2 + el.p * Le * Le * xi * (1 - xi) / (2 * E * A);
-        var dx = uu * c - v * s, dy = uu * s + v * c, m = hyp(dx, dy);
-        var px = na.x + (nb.x - na.x) * xi, py = na.y + (nb.y - na.y) * xi;
-        sm.push([px, py, dx, dy, m]);
-        if (m > maxDisp) { maxDisp = m; maxAt = [px, py]; maxVec = [dx, dy]; }
-      }
+      var sm = sampleElem(el, nodes, U, dof, E, A, I, NS);
+      for (k = 0; k <= NS; k++) if (sm[k][4] > maxDisp) { maxDisp = sm[k][4]; maxAt = [sm[k][0], sm[k][1]]; maxVec = [sm[k][2], sm[k][3]]; }
       el.sm = sm;
     }
     var reactions = [], seenN = {}, sumRx = 0, sumRy = 0;
@@ -545,9 +672,160 @@ var FEM = (function () {
     };
   }
 
+  /* Symmetric dense eigenproblem by Jacobi rotations. A is n x n row-major and is overwritten. Returns values and vectors (columns of V). */
+  function jacobiEig(A, n) {
+    var V = new Float64Array(n * n), i, p, q, sweep;
+    for (i = 0; i < n; i++) V[i * n + i] = 1;
+    for (sweep = 0; sweep < 60; sweep++) {
+      var off = 0, dg = 0;
+      for (p = 0; p < n; p++) { dg += A[p * n + p] * A[p * n + p]; for (q = p + 1; q < n; q++) off += A[p * n + q] * A[p * n + q]; }
+      if (!(off > 1e-30 * dg)) break;
+      for (p = 0; p < n; p++) for (q = p + 1; q < n; q++) {
+        var apq = A[p * n + q]; if (apq === 0) continue;
+        var th = (A[q * n + q] - A[p * n + p]) / (2 * apq), t = (th < 0 ? -1 : 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (i = 0; i < n; i++) { var aip = A[i * n + p], aiq = A[i * n + q]; A[i * n + p] = c * aip - s * aiq; A[i * n + q] = s * aip + c * aiq; }
+        for (i = 0; i < n; i++) { var api = A[p * n + i], aqi = A[q * n + i]; A[p * n + i] = c * api - s * aqi; A[q * n + i] = s * api + c * aqi; }
+        for (i = 0; i < n; i++) { var vip = V[i * n + p], viq = V[i * n + q]; V[i * n + p] = c * vip - s * viq; V[i * n + q] = s * vip + c * viq; }
+      }
+    }
+    var w = new Float64Array(n);
+    for (i = 0; i < n; i++) w[i] = A[i * n + i];
+    return { w: w, V: V };
+  }
+
+  /* Vibration modes: the lowest natural frequencies and their shapes.
+     model: {prims, supports, E (Pa), A (m²), I (m⁴), rho (kg/m³)}; loads play no part. want = how many modes.
+     Method: consistent mass, then subspace iteration on K x = w² M x with the banded Cholesky factor.
+     A sketch that is not fully held also has free-body motions at 0 Hz. Those are known exactly from the geometry: they are counted (nrig),
+     kept out of every vector, and K is factored with one unknown held for each of them, which changes nothing for vectors that carry none of them.
+     Each mode comes with err, an estimate of how far its w² may still be off (as a fraction); converged says all are within 1e-5. */
+  function modes(model, want) {
+    if (!model.prims || !model.prims.length) return fail('empty');
+    if (!(model.E > 0 && model.A > 0 && model.I > 0 && model.rho > 0 && isFinite(model.E * model.A * model.I * model.rho))) return fail('illcond');
+    model = { prims: model.prims, supports: model.supports || [], ploads: [], dloads: [], E: model.E, A: model.A, I: model.I, rho: model.rho };   // loads play no part, not even in where the nodes go
+    var mesh = buildMesh(model, true), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, ND = 3 * N, i, j, k, a, b, it;
+    if (!elems.length) return fail('empty');
+    var E = model.E, A = model.A, I = model.I, rhoA = model.rho * A;
+    var H = holds(model, mesh), used = new Uint8Array(N);
+    for (j = 0; j < elems.length; j++) if (!elems[j].dup) { used[elems[j].a] = 1; used[elems[j].b] = 1; }
+    for (i = 0; i < N; i++) if (!used[i]) { H.fix[3 * i] = 1; H.fix[3 * i + 1] = 1; H.fix[3 * i + 2] = 1; }   // a speck too short to carry an element has no stiffness and no mass: it plays no part
+    var LS = looseness(mesh, H.fix), nrig = LS.free;
+    var S = assemble(mesh, H.fix, E, A, I, rhoA), eq = S.eq, neq = S.neq, bw = S.bw, W = bw + 1, K = S.K, M = S.M;
+    if (neq - nrig < 1) return fail('nomove');
+    want = Math.max(1, Math.min(Math.floor(want) || 6, neq - nrig));
+    var q = Math.min(neq - nrig, Math.max(2 * want, want + 8));
+    /* The page stands still while this runs, so the work is capped: none at all if setting up alone would take seconds,
+       and otherwise as many rounds as fit in about the same time on any phone (counted in multiplications, not on a clock, so that every device gives the same answer). */
+    if (neq * W * W > 1e9 || nrig * nrig * neq > 1e9) return fail('toobig');
+    var CAP = Math.max(2, Math.min(300, Math.floor(1e9 / (q * neq * (6 * W + 4 * nrig + 3 * q)))));
+
+    var FM = nrig ? freeMotions(mesh, LS.loose, eq, neq, M, bw) : { R: [], MR: [], hold: [] };
+    if (!FM || FM.R.length !== nrig) return fail('illcond');
+    var R = FM.R, MR = FM.MR, hold = FM.hold;
+    var Kf = new Float64Array(K), d0 = new Float64Array(neq);
+    for (i = 0; i < neq; i++) d0[i] = K[i * W + bw];
+    for (j = 0; j < hold.length; j++) {                 // hold that unknown: clear its row and column, keep its diagonal
+      var hq = hold[j];
+      for (k = Math.max(0, hq - bw); k < hq; k++) Kf[hq * W + k - hq + bw] = 0;
+      for (k = hq + 1; k <= Math.min(neq - 1, hq + bw); k++) Kf[k * W + hq - k + bw] = 0;
+    }
+    var badRow = cholBand(Kf, neq, bw, d0);
+    if (badRow >= 0) { var bn = nodes[S.nodeOfEq[badRow]]; return fail('illcond', [bn.x, bn.y]); }
+
+    var seed = 0x2545f491;
+    function rnd() { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296 - 0.5; }   // xorshift, whole numbers only
+    function dot(u, v) { var s = 0; for (var z = 0; z < neq; z++) s += u[z] * v[z]; return s; }
+    function clean(y) { for (var pass = 0; pass < 2; pass++) for (var r = 0; r < nrig; r++) { var cf = dot(y, MR[r]), rr = R[r]; if (cf !== 0) for (var z = 0; z < neq; z++) y[z] -= cf * rr[z]; } }
+    var X = [], Y = [], MY = [], KY = new Float64Array(neq), mu = new Float64Array(q), prev = null, done = false;
+    for (j = 0; j < q; j++) { var v0 = new Float64Array(neq); for (i = 0; i < neq; i++) v0[i] = rnd(); clean(v0); X.push(v0); Y.push(new Float64Array(neq)); MY.push(new Float64Array(neq)); }
+    var Kr = new Float64Array(q * q), eps = 2.220446049250313e-16, TARGET = 1e-9, ROUGH = 1e-5, REFUSE = 0.02;   // on the square of the frequency: above ROUGH a value is marked as rough, above REFUSE nothing is shown
+    var est = new Float64Array(want).fill(Infinity), noise = new Float64Array(want), drop = new Float64Array(want), atFloor = new Uint8Array(want);
+    for (it = 1; it <= CAP && !done; it++) {
+      var shaken = false;
+      /* one inverse step for every vector, then make the set orthonormal in the mass sense (Gram-Schmidt, twice) */
+      for (j = 0; j < q; j++) {
+        var y = Y[j]; mulBand(M, neq, bw, X[j], y);
+        for (k = 0; k < hold.length; k++) y[hold[k]] = 0;
+        solveBand(Kf, neq, bw, y); clean(y);
+        for (var tries = 0; tries < 3; tries++) {
+          mulBand(M, neq, bw, y, MY[j]);
+          var n0 = dot(y, MY[j]);
+          for (var pass = 0; pass < 2; pass++) for (k = 0; k < j; k++) { var cf = dot(y, MY[k]), yk = Y[k]; for (i = 0; i < neq; i++) y[i] -= cf * yk[i]; }
+          mulBand(M, neq, bw, y, MY[j]);
+          var n1 = dot(y, MY[j]);
+          if (n1 > 1e-20 * n0 && isFinite(n1)) { var sc = 1 / Math.sqrt(n1), my = MY[j]; for (i = 0; i < neq; i++) { y[i] *= sc; my[i] *= sc; } break; }
+          for (i = 0; i < neq; i++) y[i] = rnd();   // this vector added nothing new: start it again
+          clean(y); shaken = true;
+        }
+      }
+      /* the small problem in that subspace */
+      for (b = 0; b < q; b++) { mulBand(K, neq, bw, Y[b], KY); for (a = 0; a < q; a++) Kr[a * q + b] = dot(Y[a], KY); }
+      for (a = 0; a < q; a++) for (b = a + 1; b < q; b++) { var av = 0.5 * (Kr[a * q + b] + Kr[b * q + a]); Kr[a * q + b] = av; Kr[b * q + a] = av; }
+      var ev = jacobiEig(Kr, q), idx = [];
+      for (a = 0; a < q; a++) idx.push(a);
+      idx.sort(function (u, v) { return ev.w[u] - ev.w[v]; });
+      for (b = 0; b < q; b++) {
+        var xb = X[b], col = idx[b]; for (i = 0; i < neq; i++) xb[i] = 0;
+        for (a = 0; a < q; a++) { var co = ev.V[a * q + col], ya = Y[a]; if (co !== 0) for (i = 0; i < neq; i++) xb[i] += co * ya[i]; }
+        mu[b] = ev.w[col];
+      }
+      /* In exact arithmetic every one of these values can only fall from one round to the next.
+         So a value that rises, or stands still, has reached what rounding allows, and the size of its wobble says how much that is. */
+      if (prev && !shaken) {
+        done = true;
+        for (b = 0; b < want; b++) {
+          var ch = (mu[b] - prev[b]) / Math.abs(mu[b]);
+          if (!isFinite(ch)) { est[b] = Infinity; done = false; continue; }
+          var mag = Math.abs(ch);
+          if (!atFloor[b]) {
+            var rate = drop[b] > 0 ? mag / drop[b] : 0.5;
+            if (ch >= -4 * eps) {      // two readings of what is still missing: the one from the last fall, and the one from how little it moved now. Both hold, so the smaller one counts.
+              atFloor[b] = 1;
+              if (rate < 1) est[b] = Math.min(est[b], mag * Math.max(1, rate / (1 - Math.min(0.999, rate))));
+            }
+            else { rate = Math.min(0.999, rate); est[b] = mag * Math.max(1, rate / (1 - rate)); drop[b] = mag; if (!(est[b] <= TARGET)) done = false; }
+          }
+          if (atFloor[b] && mag > noise[b]) noise[b] = mag;
+        }
+      } else if (shaken) { for (b = 0; b < want; b++) drop[b] = 0; }
+      prev = Float64Array.from(mu);
+    }
+    it--;
+
+    /* the wanted shapes, sampled along every element and sized so the largest movement is 1 */
+    var NS = 8, dof = [0, 0, 0, 0, 0, 0], list = [], U = new Float64Array(ND), mass = 0, nEl = 0, change = 0, floorMax = 0, cut = false;
+    for (j = 0; j < elems.length; j++) if (!elems[j].dup) { mass += rhoA * elems[j].L; nEl++; }
+    for (b = 0; b < want; b++) {
+      var xv = X[b], lam = mu[b], big = 0, bigAt = 0;
+      for (i = 0; i < neq; i++) if (Math.abs(xv[i]) > big) { big = Math.abs(xv[i]); bigAt = i; }
+      var sgn = xv[bigAt] < 0 ? -1 : 1, shape = [], mx = 0, at = [nodes[0].x, nodes[0].y];
+      for (i = 0; i < ND; i++) U[i] = eq[i] >= 0 ? sgn * xv[eq[i]] : 0;
+      for (j = 0; j < elems.length; j++) {
+        var el = elems[j]; if (el.dup) continue; dofsOf(el, dof);
+        var sm = sampleElem(el, nodes, U, dof, E, A, I, NS);
+        for (k = 0; k <= NS; k++) if (sm[k][4] > mx) { mx = sm[k][4]; at = [sm[k][0], sm[k][1]]; }
+        shape.push(sm);
+      }
+      if (!(mx > 0) || !isFinite(mx) || !isFinite(lam)) return fail('illcond');
+      for (j = 0; j < shape.length; j++) for (k = 0; k <= NS; k++) { shape[j][k][2] /= mx; shape[j][k][3] /= mx; shape[j][k][4] /= mx; }
+      var w2 = lam > 0 ? lam : 0, om = Math.sqrt(w2);
+      var err = lam > 0 ? Math.max(noise[b], isFinite(est[b]) ? est[b] : atFloor[b] ? 0 : 1) : 1;
+      if (!done && !atFloor[b] && !(est[b] <= TARGET)) {      // the rounds ran out before this one settled. Among many near-equal values the estimate is known to come out too small, so it is widened and the value is marked.
+        err = Math.max(10 * err, 1e-4); cut = true;
+      } else if (err > floorMax) floorMax = err;
+      if (err > change) change = err;
+      list.push({ f: om / (2 * PI), w: om, T: om > 0 ? 2 * PI / om : Infinity, shape: shape, at: at, err: err, rough: !(err <= ROUGH) });
+    }
+    if (!(change <= REFUSE)) return fail(floorMax <= REFUSE ? 'toobig' : 'illcond');      // more than about 1 % is open on a frequency: better no number than that one
+    return {
+      ok: true, modes: list, nrig: nrig, nodes: nodes, elems: elems, diag: mesh.diag, nNodes: N, nElems: nEl, neq: neq, lost: H.lost, mass: mass,
+      iters: it, converged: change <= ROUGH, change: change, cut: cut
+    };
+  }
+
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, solve: solve, signedArea: signedArea
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, modes: modes, signedArea: signedArea
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
