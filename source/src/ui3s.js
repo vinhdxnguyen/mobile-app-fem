@@ -28,7 +28,7 @@
   var KEY = 'femsketch3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
-  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 's', open: false, az: AZ0, el: EL0, cfg: {} };
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 's', open: false, az: AZ0, el: EL0, cfg: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
   var ui = { on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
@@ -36,6 +36,7 @@
   var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, hits = [];
   var ghost = null, ghostKey = '', insL = 0, insR = 0;
+  var C = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
   var ptrs = {}, gest = null, placed = [], camSaved = false;
 
   /* ---------- saved state ---------- */
@@ -49,6 +50,8 @@
       S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = d.field === 'u' ? 'u' : 's'; S.open = !!d.open;
       S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
       if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
+      var c = d.clip || {};
+      S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, f: num(c.f, 0, 1, 0.5), sgn: c.sgn === -1 ? -1 : 1 };
     } catch (e) { /* start fresh */ }
   }
   /* The settings of an example, from what was saved: anything that does not fit the example is dropped. */
@@ -104,6 +107,7 @@
     var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (i = 0; i < nn; i++) for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], X[3 * i + k]); hi[k] = Math.max(hi[k], X[3 * i + k]); }
     size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+    BX = [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]; C = new Float32Array(nn); NT = new Float32Array(nn); TM = 0; CEPS = 1e-6 * size;
     if (SHELL) {
       nF = c.length / 4; FN = new Int32Array(c); FV = new Int32Array(4 * nF); FR = new Int16Array(nF).fill(-1); FID = new Int16Array(nF);
       for (i = 0; i < 4 * nF; i++) FV[i] = i;
@@ -134,7 +138,65 @@
     var seen = {}, list = [];
     for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (!seen[key]) { seen[key] = 1; list.push(a, b); } }
     EL = new Int32Array(list);
+    setClip();
     refreshLoads();
+  }
+
+  /* ---------- the section plane ----------
+     What lies on its far side is not drawn. It cuts the material, so the cut moves with the structure when it deforms.
+     A solid is closed at the cut by faces made from the bricks the plane passes through. */
+  function clipStep(a) { var r = (BX[a][1] - BX[a][0]) / 40, e = Math.pow(10, Math.floor(Math.log(r) / Math.LN10)), m = r / e; return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * e || 0.01; }
+  function clipPos() { var c = S.clip, a = c.axis; return BX[a][0] + c.f * (BX[a][1] - BX[a][0]); }
+  function clipText() { var a = S.clip.axis; return 'Section at ' + AX[a] + ' = ' + trim(clipPos(), Math.max(0, Math.min(4, -Math.floor(Math.log(clipStep(a)) / Math.LN10) + 1))) + ' m'; }
+  function setClip() {
+    var c = S.clip, a = c.axis, p, i;
+    if (!(BX[a][1] - BX[a][0] > CEPS)) c.axis = a = BX[1][1] - BX[1][0] > CEPS ? 1 : 0;   // a flat model has nothing to cut across its thickness
+    p = clipPos(); CL = !!c.on && !!C; CAPS = [];
+    if (!CL) return;
+    for (i = 0; i < nn; i++) { var v = c.sgn * (W0[3 * i + a] - p); C[i] = v > -CEPS && v < CEPS ? -CEPS : v; }   // a node on the plane is kept, so an edge or end face lying in it can still be seen and tapped
+    if (SHELL) return;
+    var cn = EX.model.conn, ne = cn.length / 8, E12 = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7], u = (a + 1) % 3, w = (a + 2) % 3, e, k;
+    for (e = 0; e < ne; e++) {
+      var pos = 0, neg = 0;
+      for (k = 0; k < 8; k++) { if (C[cn[8 * e + k]] > 0) pos++; else neg++; }
+      if (!pos || !neg) continue;
+      var pts = [], mu = 0, mw = 0;
+      for (k = 0; k < 24; k += 2) {
+        var la = E12[k], lb = E12[k + 1], na = cn[8 * e + la], nb = cn[8 * e + lb], da = C[na], db = C[nb];
+        if ((da > 0) === (db > 0)) continue;
+        var t = da / (da - db), pu = W0[3 * na + u] + t * (W0[3 * nb + u] - W0[3 * na + u]), pw = W0[3 * na + w] + t * (W0[3 * nb + w] - W0[3 * na + w]);
+        pts.push({ a: na, b: nb, la: 8 * e + la, lb: 8 * e + lb, t: t, u: pu, w: pw }); mu += pu; mw += pw;
+      }
+      if (pts.length < 3) continue;
+      mu /= pts.length; mw /= pts.length;
+      pts.forEach(function (q) { q.ang = Math.atan2(q.w - mw, q.u - mu); });
+      pts.sort(function (x, y) { return x.ang - y.ang; });
+      CAPS.push(pts);
+    }
+  }
+  /* the colour value at a point of a cut face, 0 to 1, as the faces of the skin have it */
+  function capT(q) {
+    if (TM === 2) { var r = ui.result, top = r.maxVm; return top > 0 ? (r.vm[q.la] + q.t * (r.vm[q.lb] - r.vm[q.la])) / top : 0; }
+    return TM === 1 ? NT[q.a] + q.t * (NT[q.b] - NT[q.a]) : 0;
+  }
+  function caps(X, Y, Z, B, style) {
+    var col = style === 1 ? pal.ghost : pal.cap, sh = style === 1 ? 0.92 : 0.94, n = B.d[S.clip.axis] * S.clip.sgn;
+    if (style === 0) sh = 0.78 + 0.2 * Math.abs(n);
+    for (var i = 0; i < CAPS.length; i++) {
+      var P = CAPS[i], m = P.length, xs = [], ys = [], zs = [], ts = [], k;
+      for (k = 0; k < m; k++) { var q = P[k], a = q.a, b = q.b, t = q.t; xs.push(X[a] + t * (X[b] - X[a])); ys.push(Y[a] + t * (Y[b] - Y[a])); zs.push(Z[a] + t * (Z[b] - Z[a])); ts.push(style === 2 ? capT(q) : 0); }
+      for (k = 1; k < m - 1; k++) tri(xs[0], ys[0], zs[0], ts[0], xs[k], ys[k], zs[k], ts[k], xs[k + 1], ys[k + 1], zs[k + 1], ts[k + 1], col[0] * sh, col[1] * sh, col[2] * sh, CAPID, style === 2, sh, -1, -1, -1);
+    }
+  }
+  /* the edges of the bricks on the cut faces */
+  function capLines(X, Y, Z) {
+    for (var i = 0; i < CAPS.length; i++) {
+      var P = CAPS[i], m = P.length;
+      for (var k = 0; k < m; k++) {
+        var p = P[k], q = P[(k + 1) % m];
+        markLine(X[p.a] + p.t * (X[p.b] - X[p.a]), Y[p.a] + p.t * (Y[p.b] - Y[p.a]), Z[p.a] + p.t * (Z[p.b] - Z[p.a]), X[q.a] + q.t * (X[q.b] - X[q.a]), Y[q.a] + q.t * (Y[q.b] - Y[q.a]), Z[q.a] + q.t * (Z[q.b] - Z[q.a]), -1, -1);
+      }
+    }
   }
   /* The nodal forces of each load by itself, for the arrows. */
   function refreshLoads() {
@@ -192,10 +254,10 @@
   /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
   function palette() {
     var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113] }
-      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38] };
+    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113], cap: [150, 128, 104] }
+      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38], cap: [196, 172, 140] };
   }
-  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, id, useT, shade) {
+  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, id, useT, shade, ka, kb, kc) {
     var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
     if (!(area > 1e-9 || area < -1e-9)) return;
     var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
@@ -207,6 +269,7 @@
       var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1, o = y * bw + minx;
       for (var x = minx; x <= maxx; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
         if (w0 < E || w1 < E || w2 < E) continue;
+        if (CL && w0 * ka + w1 * kb + w2 * kc > 0) continue;   // beyond the section plane
         var z = w0 * az + w1 * bz + w2 * cz;
         if (z <= zb[o]) continue;
         zb[o] = z; idb[o] = id;
@@ -243,24 +306,29 @@
       var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
       var face = nx * d[0] + ny * d[1] + nz * d[2], back = face <= 0;
-      if (back) { if (!SHELL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides
+      if (back) { if (!SHELL && !CL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides; a cut solid shows the inside of its skin round the cut
       var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : style === 0 ? RC[FR[i] + 1] : pal.dry;
       if (style === 1) sh = 0.86 + 0.14 * sh; else if (style === 2) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;   // result colours are shaded only lightly, so they still match the scale
       var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh, id = FID[i], t = style === 2;
-      tri(X[a], Y[a], Z[a], FT[o], X[b], Y[b], Z[b], FT[o + 1], X[c], Y[c], Z[c], FT[o + 2], r, g, bl, id, t, sh);
-      tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh);
+      if (CL && C[a] > 0 && C[b] > 0 && C[c] > 0 && C[e] > 0) continue;   // all of it cut away
+      tri(X[a], Y[a], Z[a], FT[o], X[b], Y[b], Z[b], FT[o + 1], X[c], Y[c], Z[c], FT[o + 2], r, g, bl, id, t, sh, C[a], C[b], C[c]);
+      tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh, C[a], C[c], C[e]);
     }
+    if (CL && !SHELL) caps(X, Y, Z, B, style);
   }
   /* the element edges, kept only where they lie on what is in front */
   function meshLines(X, Y, Z) {
-    for (var q = 0; q < EL.length; q += 2) {
-      var a = EL[q], b = EL[q + 1], x0 = X[a], y0 = Y[a], dx = X[b] - x0, dy = Y[b] - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
-      if (n < 1) n = 1; if (n > 6000) continue;
-      var sx1 = dx / n, sy1 = dy / n, sz1 = (Z[b] - Z[a]) / n, z0 = Z[a];
-      for (var i = 0; i <= n; i++) {
-        var x = (x0 + sx1 * i) | 0, y = (y0 + sy1 * i) | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) continue;
-        var o = y * bw + x; if (idb[o] && z0 + sz1 * i >= zb[o] - zeps) em[o] |= 1;
-      }
+    for (var q = 0; q < EL.length; q += 2) { var a = EL[q], b = EL[q + 1]; if (CL && C[a] > 0 && C[b] > 0) continue; markLine(X[a], Y[a], Z[a], X[b], Y[b], Z[b], CL ? C[a] : -1, CL ? C[b] : -1); }
+    if (CL && !SHELL) capLines(X, Y, Z);
+  }
+  function markLine(x0, y0, z0, x1, y1, z1, k0, k1) {
+    var dx = x1 - x0, dy = y1 - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+    if (n < 1) n = 1; if (n > 6000) return;
+    var sx1 = dx / n, sy1 = dy / n, sz1 = (z1 - z0) / n;
+    for (var i = 0; i <= n; i++) {
+      if (k0 + (k1 - k0) * i / n > 0) continue;   // beyond the section plane
+      var x = (x0 + sx1 * i) | 0, y = (y0 + sy1 * i) | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) continue;
+      var o = y * bw + x; if (idb[o] && z0 + sz1 * i >= zb[o] - zeps) em[o] |= 1;
     }
   }
   function outline() {
@@ -296,7 +364,7 @@
     project(W0, B, X0, Y0, Z0);
     if (def) {
       /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
-      var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0]].join(',');
+      var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0], CL, S.clip.axis, S.clip.f, S.clip.sgn].join(',');
       if (ghost && ghostKey === key && ghost.length === img.data.length) img.data.set(ghost);
       else {
         img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0();
@@ -322,7 +390,7 @@
   function sx(v) { return XS[v] / rs; }
   function sy(v) { return YS[v] / rs; }
   /* is this node in front in the picture as it is drawn now */
-  function vis(n) { var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false; return ZS[n] >= zb[y * bw + x] - 2 * zeps; }
+  function vis(n) { if (CL && C[n] > 0) return false; var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false; return ZS[n] >= zb[y * bw + x] - 2 * zeps; }
   function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
   function label(txt, x, y, col, align, plain) {
     font(12, !plain); ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
@@ -405,6 +473,7 @@
     LV.forEach(function (q) {
       var l = q.l, r = q.r, col = pal.load, i, n;
       if (l.k === 'q') {   // a torque: a double arrow along the axis of the ring, from its middle
+        if (CL && r.nodes.every(function (p) { return C[p] > 0; })) return;   // its ring is cut away
         var c = [0, 0, 0]; r.nodes.forEach(function (p) { c[0] += W0[3 * p] / r.nodes.length; c[1] += W0[3 * p + 1] / r.nodes.length; c[2] += W0[3 * p + 2] / r.nodes.length; });
         var e = [0, 0, 0]; e[r.axis || 0] = l.v < 0 ? -1 : 1; var sd = onScreen(B, e), o = onScreen(B, c), x = cam.ox + cam.s * o[0], y = cam.oy + cam.s * o[1], len = Math.hypot(sd[0], sd[1]);
         if (len > 0.18) { arrow(x, y, x + sd[0] / len * 46, y + sd[1] / len * 46, col, true); tag(loadText(l), '', x + sd[0] / len * 56, y + sd[1] / len * 56 - 12, col); } else tag(loadText(l) + ' about ' + AX[r.axis || 0], '', x, y, col);
@@ -471,6 +540,18 @@
       ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
       tag(f3(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]) * 1e3) + ' mm', f3(ui.nodeVm[p] / 1e6) + ' MPa', x, y - 30, pal.strong);
     }
+    /* the section plane: its outline round the model, and where it sits */
+    if (CL) {
+      var ca = S.clip.axis, c1 = (ca + 1) % 3, c2 = (ca + 2) % 3, pd = 0.04 * size;
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.4; ctx.setLineDash([6, 5]); ctx.globalAlpha = 0.7; ctx.beginPath();
+      [[BX[c1][0] - pd, BX[c2][0] - pd], [BX[c1][1] + pd, BX[c2][0] - pd], [BX[c1][1] + pd, BX[c2][1] + pd], [BX[c1][0] - pd, BX[c2][1] + pd]].forEach(function (q, k) {
+        var pp = [0, 0, 0]; pp[ca] = clipPos(); pp[c1] = q[0]; pp[c2] = q[1];
+        var x = cam.ox + cam.s * (pp[0] * B.r[0] + pp[1] * B.r[1]), y = cam.oy - cam.s * (pp[0] * B.u[0] + pp[1] * B.u[1] + pp[2] * B.u[2]);
+        if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      });
+      ctx.closePath(); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      label(clipText(), cw / 2, 14, pal.accent);
+    }
     /* axes in the corner */
     var cx = 30 + insL, cy = ch - 30, cols = ['#dc2626', '#16a34a', '#2563eb'];
     for (i = 0; i < 3; i++) { var e = [0, 0, 0]; e[i] = 1; var a = onScreen(B, e); ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a[0] * 20, cy + a[1] * 20); ctx.stroke(); label(AX[i], cx + a[0] * 28, cy + a[1] * 28, cols[i]); }
@@ -494,8 +575,8 @@
     for (i = 0; i < nn; i++) { D[3 * i] = U[i * ND]; D[3 * i + 1] = U[i * ND + 1]; D[3 * i + 2] = U[i * ND + 2]; }
     if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
     for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
-    if (S.field === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = mx > 0 ? Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]) / mx : 0; } ui.maxShown = mx; }
-    else { for (i = 0; i < 4 * nF; i++) FT[i] = top > 0 ? r.vm[FV[i]] / top : 0; ui.maxShown = top; }
+    if (S.field === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = mx > 0 ? Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]) / mx : 0; } ui.maxShown = mx; for (i = 0; i < nn; i++) NT[i] = mx > 0 ? Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]) / mx : 0; TM = 1; }
+    else { for (i = 0; i < 4 * nF; i++) FT[i] = top > 0 ? r.vm[FV[i]] / top : 0; ui.maxShown = top; TM = 2; }
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
   }
   function replay() { ui.anim = 0; animT0 = clock(); draw(); }
@@ -576,6 +657,7 @@
     D = new Float32Array(3 * nn);
     for (i = 0; i < nn; i++) { D[3 * i] = sh[i * ND]; D[3 * i + 1] = sh[i * ND + 1]; D[3 * i + 2] = sh[i * ND + 2]; }
     for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]); }
+    for (i = 0; i < nn; i++) NT[i] = Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]); TM = 1;
     animT0 = clock() - 425;   // starts at the full swing, so a paused mode shows its shape
   }
 
@@ -679,6 +761,11 @@
     $('bSModes').classList.toggle('on', ui.mode === 'modes');
     ['View', 'Support', 'Load', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
     $('tSMesh').classList.toggle('on', S.mesh);
+    var cl = S.clip, sl = $('clipSPos'), st = clipStep(cl.axis), lo = BX[cl.axis][0], hi = BX[cl.axis][1];
+    $('tSClip').classList.toggle('on', cl.on); $('clipS').hidden = !cl.on || !(ui.mode === 'view' || ui.mode === 'result' || ui.mode === 'modes'); $('hSView').hidden = cl.on;
+    each('[data-cs]', function (b) { var x = +b.getAttribute('data-cs'); b.classList.toggle('on', x === cl.axis); b.disabled = !(BX[x][1] - BX[x][0] > CEPS); });
+    sl.min = lo; sl.max = hi; sl.step = 'any'; sl.value = clipPos(); sl.setAttribute('aria-valuetext', clipText());
+    $('bSClipDn').setAttribute('aria-label', 'Move the plane back ' + trim(st, 4) + ' m'); $('bSClipUp').setAttribute('aria-label', 'Move the plane on ' + trim(st, 4) + ' m');
     var r = region(ui.sel), h = '';
     if (ui.mode === 'support') {
       var ok = !!(r && r.sup.length); $('hSSup').hidden = ok; $('selSSup').hidden = !ok; $('supSBtns').hidden = !ok;
@@ -821,7 +908,10 @@
     add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
     add(app, '<section id="optsS">' +
-      '<div id="oSView" class="orow"><span class="hint">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="oSView" class="orow"><span class="hint" id="hSView">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="tSClip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="clipS" class="crow" hidden><div class="seg" role="group" aria-label="The plane cuts across this axis"><button data-cs="0">X</button><button data-cs="1">Y</button><button data-cs="2">Z</button></div>' +
+      '<button id="bSFlip" class="chip" aria-label="Show the other side of the cut">Flip</button>' +
+      '<div class="cpos"><button id="bSClipDn" class="cstep">&#8722;</button><input id="clipSPos" type="range" aria-label="Where the section plane sits"><button id="bSClipUp" class="cstep">+</button></div></div>' +
       '<div id="oSSupport" class="orow" hidden><span class="hint" id="hSSup">Tap a named edge or face to choose how it is held.</span><span class="resmax" id="selSSup" hidden></span><div class="btnsS" id="supSBtns" hidden></div></div>' +
       '<div id="oSLoad" class="orow" hidden><span class="hint" id="hSLoad">Tap a named edge or face to put a load on it.</span><span class="resmax" id="selSLoad" hidden></span><div class="seg" id="kindS" hidden></div>' +
       '<label class="val" id="valSWrap" hidden><input id="loadSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadSUnit"></span></label>' +
@@ -887,6 +977,19 @@
     on('bSSolve', 'click', solve);
     on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
     on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
+    /* the section plane */
+    function clipped(now) { setClip(); save(); sync(); if (now) drawNow(); else draw(); }
+    on('tSClip', 'click', function () { var c = S.clip; c.on = !c.on; if (c.on) c.sgn = basis().d[c.axis] >= 0 ? 1 : -1; clipped(); resizeSoon(); });   // the half towards you is taken away
+    each('[data-cs]', function (b) { b.addEventListener('click', function () {
+      var c = S.clip, a = +b.getAttribute('data-cs'); if (a === c.axis || !(BX[a][1] - BX[a][0] > CEPS)) return;
+      c.axis = a; c.f = 0.5; c.sgn = basis().d[a] >= 0 ? 1 : -1; clipped();
+    }); });
+    on('clipSPos', 'input', function () { var v = parseFloat(this.value), a = S.clip.axis, lo = BX[a][0], hi = BX[a][1]; if (!isFinite(v) || !(hi > lo)) return; S.clip.f = clamp((v - lo) / (hi - lo), 0, 1); setClip(); this.setAttribute('aria-valuetext', clipText()); draw(); saveSoon(); });
+    [['bSClipDn', -1], ['bSClipUp', 1]].forEach(function (p) { on(p[0], 'click', function () {
+      var c = S.clip, a = c.axis, lo = BX[a][0], hi = BX[a][1], st = clipStep(a); if (!(hi > lo)) return;
+      var v = Math.round((clipPos() + st * p[1]) / st) * st; c.f = clamp((v - lo) / (hi - lo), 0, 1); clipped();
+    }); });
+    on('bSFlip', 'click', function () { S.clip.sgn = -S.clip.sgn; clipped(); });
     on('supSBtns', 'click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-sup]') : null, r = region(ui.sel); if (!b || !r) return;
       var k = b.getAttribute('data-sup'); if (k === 'free') delete CFG.sup[r.name]; else if (FEMSX.supportOf(r, k)) CFG.sup[r.name] = k;

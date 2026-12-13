@@ -402,6 +402,49 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   /* a large sag of a thin plate is flagged */
   t = H.open({ hash: '#plate' }); await t.wait(10); t.cfg().loads[0].v = 100e3; t.api().changed(1); t.api().solve(); ok(/more than its own thickness/.test(toast(t)), 'a plate sagging more than its thickness is flagged'); t.close();
 
+  /* ---------- the section plane ---------- */
+  function capPx(t) { const b = t.api().buffers(); let n = 0; for (let i = 0; i < b.idb.length; i++) if (b.idb[i] === 250) n++; return n; }
+  function cutNodes(t) { const c = t.S().clip, X = t.ex().model.X, a = c.axis; let lo = Infinity, hi = -Infinity; for (let i = a; i < X.length; i += 3) { lo = Math.min(lo, X[i]); hi = Math.max(hi, X[i]); } const p = lo + c.f * (hi - lo), out = [], kept = []; for (let i = 0; i < X.length / 3; i++) (c.sgn * (X[3 * i + a] - p) > 1e-6 * (hi - lo) ? out : kept).push(i); return { out, kept, p }; }
+  t = H.open({ hash: '#beam' }); await t.wait(10); t.frame();
+  ok(t.shown('#tSClip') && !t.shown('#clipS'), 'a Section chip shows, and its controls stay hidden while off');
+  const cs0 = sum(t);
+  ok(capPx(t) === 0, 'no cut faces with the section off');
+  t.click('#tSClip'); t.frame();
+  ok(t.S().clip.on && t.shown('#clipS'), 'the chip turns the section on and shows its controls');
+  ok(capPx(t) > 200, 'a solid shows filled cut faces (' + capPx(t) + ' pixels)');
+  ok(sum(t) !== cs0 && drawn(t) > 0, 'the picture changes and is not empty');
+  { const cn = cutNodes(t); ok(cn.out.length > 0 && cn.kept.length > 0, 'the plane splits the bar'); ok(cn.out.every((n) => !t.api().visible(n)), 'nodes beyond the plane count as hidden'); }
+  ok(/^Section at Y = /.test(t.doc.getElementById('clipSPos').getAttribute('aria-valuetext')), 'the slider says where the section is');
+  { const st = t.S().clip; const f0 = st.f; t.click('#bSClipUp'); ok(t.S().clip.f > f0, 'the + button moves the plane'); t.click('#bSClipDn'); near(t.S().clip.f, f0, 1e-9, 'and the - button moves it back'); }
+  { const g0 = t.S().clip.sgn; t.click('#bSFlip'); ok(t.S().clip.sgn === -g0, 'Flip keeps the other half'); t.frame(); const cn = cutNodes(t); ok(cn.out.every((n) => !t.api().visible(n)), 'and the hidden nodes follow'); }
+  t.click('#clipS [data-cs="0"]'); ok(t.S().clip.axis === 0 && t.S().clip.f === 0.5, 'another axis starts at the middle');
+  { const sl = t.doc.getElementById('clipSPos'), lo = +sl.min, hi = +sl.max; ok(hi > lo, 'the slider runs in metres across the model'); t.setInput('clipSPos', String(lo + 0.25 * (hi - lo))); near(t.S().clip.f, 0.25, 1e-9, 'the slider sets the place'); ok(/^Section at X = /.test(sl.getAttribute('aria-valuetext')), 'and says it'); }
+  t.frame(); ok(capPx(t) > 50, 'cut faces on an X section too');
+  t.api().solve(); await solved(t); t.frame(); ok(t.shown('#clipS') && capPx(t) > 50, 'the section stays on the result, with its cut faces coloured');
+  t.api().modes(); await until(() => !!t.ui().modes && !t.api().busy(), 20000); t.frame(); ok(t.shown('#clipS') && capPx(t) > 50, 'and on a mode');
+  t.close();
+  t = H.open({ storage: { [KEY]: JSON.stringify({ v: 1, id: 'beam', open: true, clip: { on: true, axis: 2, f: 0.3, sgn: -1 } }) } }); await t.wait(10);
+  { const c = t.S().clip; ok(c.on && c.axis === 2 && c.f === 0.3 && c.sgn === -1, 'a saved section comes back'); }
+  t.close();
+  t = H.open({ storage: { [KEY]: JSON.stringify({ v: 1, id: 'beam', open: true, clip: { on: 'yes', axis: 7, f: 9, sgn: 3 } }) } }); await t.wait(10);
+  { const c = t.S().clip; ok(c.on === false && c.axis === 1 && c.f === 0.5 && c.sgn === 1, 'bad saved section values are put right'); }
+  t.close();
+  t = H.open({ hash: '#tank' }); await t.wait(10); t.frame(); const tk0 = drawn(t);
+  t.click('#tSClip'); t.frame(); ok(capPx(t) === 0, 'a shell is cut open with no filled faces');
+  { const cn = cutNodes(t); ok(cn.out.length > 0 && cn.out.every((n) => !t.api().visible(n)), 'and its nodes beyond the plane are hidden'); }
+  ok(drawn(t) > 0.3 * tk0, 'the rest of the tank is still drawn');
+  t.click('#tSClip'); t.frame(); ok(!t.shown('#clipS') && drawn(t) === tk0, 'turning it off brings the whole tank back');
+  t.close();
+  /* a node on the plane is kept, and a flat plate cannot be cut across its thickness */
+  t = H.open({ hash: '#beam' }); await t.wait(10); t.click('#tSClip');
+  { const st = t.S().clip; st.f = 0; st.sgn = -1; t.click('#bSFlip'); t.frame(); ok(t.S().clip.sgn === 1 && capPx(t) === 0, 'with the plane at an end face and the whole bar kept, nothing is cut'); }
+  t.close();
+  t = H.open({ storage: { [KEY]: JSON.stringify({ v: 1, id: 'plate', open: true, clip: { on: true, axis: 2, f: 0.5, sgn: 1 } }) } }); await t.wait(10); t.frame();
+  ok(t.S().clip.axis !== 2 && drawn(t) > 1000, 'a saved section across the flat plate moves to another axis, so the picture is not blank');
+  ok(t.doc.querySelector('#clipS [data-cs="2"]').disabled, 'and the Z button is off for the flat plate');
+  t.close();
+  for (const id of IDS) { t = H.open({ hash: '#' + id }); await t.wait(10); t.click('#tSClip'); t.frame(); ok(t.errors.length === 0 && drawn(t) > 0, id + ': the section draws without errors'); t.close(); }
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('STOPPED', e && e.stack || e); console.log(pass + ' passed, ' + (fail + 1) + ' failed'); process.exit(1); });

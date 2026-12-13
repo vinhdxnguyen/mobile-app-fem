@@ -27,3 +27,9 @@
 /* a sticky box is placed from the inside of the sheet's padding, so it is pulled up by that padding to sit at the very top */
 #modelS .head,#detailsS .head{position:sticky;top:-14px;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
 @media (orientation:landscape) and (max-height:500px){#optsS{padding-top:4px;padding-bottom:4px}#toolsS{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#toolsS button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+#optsS .crow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px}
+#optsS .crow[hidden]{display:none}
+#optsS .crow .seg button{min-width:44px}
+#optsS .cpos{display:flex;flex:1 1 260px;align-items:center;gap:4px;min-width:0}
+#optsS .cstep{flex:0 0 auto;width:44px;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font-size:20px;line-height:1;padding:0}
+#optsS #clipSPos{flex:1 1 auto;min-width:0;height:40px;margin:0;accent-color:var(--accent)}
