@@ -31,6 +31,9 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 .hint{color:var(--muted);font-size:13.5px;flex:1 1 150px}
 .chip{min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--chip);font-size:14.5px;white-space:nowrap}
 .chip.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.chip.danger{color:var(--danger)}
+#bClearAll{margin-left:auto}
+.chip.danger.on{background:var(--danger);border-color:var(--danger);color:var(--on-accent)}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
 .seg button{min-height:40px;padding:0 12px;border:0;background:var(--chip);font-size:14.5px;white-space:nowrap}
 .seg button.on{background:var(--accent);color:var(--on-accent)}

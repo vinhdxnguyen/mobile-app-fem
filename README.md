@@ -29,6 +29,8 @@ Status: the saving logic was checked in an automated test, but the app has not y
 4. **Solve:** shows the original shape in grey and the deformed shape in colour, the largest displacement, and the support reactions under **Details**. Tap the deformed shape to read the displacement at that point.
 5. **Modes:** shows up to 20 of the lowest natural frequencies (fewer for a large sketch, and the app says so) and each vibration mode moving over the original shape. The arrows step through the modes, **size** makes the movement larger or smaller, **Pause** holds it at full swing, and **All modes** lists frequency, period, peak and modal mass. The color bar runs from 0 to the peak: the largest movement of the shape once it is scaled to unit modal mass, in 1/√kg. Modal mass is 1/peak², given as a share of the total mass. It needs supports only if you want them: a sketch with no supports gives the modes of the structure floating free. Loads are ignored. A frequency marked ≈ could not be worked out exactly, and the app says why.
 
+**Erase** removes one line, circle, support or load at each tap. To empty the whole sketch, tap **Clear all** on the Erase row, then tap again to confirm. **Undo** brings it back. The menu has the same button under **Start again**.
+
 Undo, redo, three examples and the material settings are in the top bar and the menu.
 
 ## The 3D floater

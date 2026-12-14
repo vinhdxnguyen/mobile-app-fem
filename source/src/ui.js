@@ -240,6 +240,14 @@
     if (ui.mode === 'result' || ui.mode === 'modes') setMode(ui.lastEdit || 'draw');
     save(); syncAll(); draw();
   }
+  /* ---------- start again: empty the whole sketch in one step that Undo brings back ---------- */
+  function clearAll() {
+    ui.pending = null; hideFit();
+    commit(function () { S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 }; });
+    closeSheets(); setMode('draw'); view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; draw(); toast('Sketch cleared.', 'Undo', doUndo);
+  }
+  var armClear = 0, armAt = 0;   // the Erase row's Clear all waits for a second tap; a touch on the drawing, another tool or a pause calls it off
+  function disarmClear() { if (!armClear) return; clearTimeout(armClear); armClear = 0; var b = $('bClearAll'); b.textContent = 'Clear all'; b.classList.remove('on'); }
   function doUndo() { if (ui.pending) { ui.pending = null; hideFit(); hideToast(); syncAll(); draw(); return; } if (!undo.length) return; redo.push(JSON.stringify(S)); S = JSON.parse(undo.pop()); ui.pending = null; hideFit(); hideToast(); changed(); }
   function doRedo() { if (ui.pending || !redo.length) return; undo.push(JSON.stringify(S)); S = JSON.parse(redo.pop()); ui.pending = null; hideFit(); hideToast(); changed(); }
   function cleanup() {
@@ -622,6 +630,7 @@
   function two() { var it = ptrs.values(), a = it.next().value, b = it.next().value; return [a, b]; }
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button) return;
+    disarmClear();
     if (e.cancelable) e.preventDefault();
     if (document.activeElement && document.activeElement.blur && document.activeElement !== document.body) document.activeElement.blur();
     try { cv.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
@@ -675,6 +684,7 @@
     draw();
   }
   function onWheel(e) {
+    disarmClear();
     e.preventDefault();
     var p = evPos(e), w = s2w(p[0], p[1]);
     view.s = Math.max(4, Math.min(2000, view.s * Math.exp(-e.deltaY * 0.0015)));
@@ -691,6 +701,7 @@
   function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function syncAll() {
+    disarmClear();
     $('bUndo').disabled = !undo.length && !ui.pending; $('bRedo').disabled = !redo.length || !!ui.pending;
     each('#tools button[data-mode]', function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === ui.mode); });
     ['Draw', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
@@ -878,7 +889,7 @@
       if (el && el !== this && ui.modes) { closeSheets(); showMode(+el.getAttribute('data-mi')); }
     });
     $('bUndo').addEventListener('click', doUndo); $('bRedo').addEventListener('click', doRedo);
-    $('bFit').addEventListener('click', function () { zoomFit(); draw(); });
+    $('bFit').addEventListener('click', function () { disarmClear(); zoomFit(); draw(); });
     $('bMenu').addEventListener('click', function () { syncAll(); openSheet('menu'); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
@@ -907,9 +918,13 @@
     $('selGrid').addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0) { cfg.grid = v; save(); syncAll(); draw(); } });
     $('bClear').addEventListener('click', function () {
       if (this.textContent.indexOf('again') < 0) { this.textContent = 'Tap again to clear everything'; return; }
-      ui.pending = null; hideFit();
-      commit(function () { S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 }; });
-      closeSheets(); setMode('draw'); view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; draw(); toast('Sketch cleared.', 'Undo', doUndo);
+      clearAll();
+    });
+    $('bClearAll').addEventListener('click', function () {
+      if (!(S.prims.length + S.supports.length + S.ploads.length + S.dloads.length)) { disarmClear(); toast('Nothing to clear.'); return; }
+      if (!armClear) { this.textContent = 'Tap again to clear'; this.classList.add('on'); armAt = Date.now(); armClear = setTimeout(disarmClear, 3500); return; }
+      if (Date.now() - armAt < 400) return;   // a double tap is one tap made twice, not a yes
+      disarmClear(); clearAll();
     });
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);

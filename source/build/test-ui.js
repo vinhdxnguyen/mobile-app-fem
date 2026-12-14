@@ -253,6 +253,49 @@ function near(a, b, tol) { return Math.abs(a - b) <= tol; }
   t.click('#bClear');
   ok(t.S().prims.length === 0 && t.hidden('menu') && t.ui().mode === 'draw', 'clear empties the sketch');
   t.click('#bUndo'); ok(t.S().prims.length === 1, 'clear can be undone');
+  // Clear all on the Erase tool's row: same clearing, two taps, Undo brings everything back
+  t.click('#bMenu'); t.click('[data-ex="portal"]');                  // lines, supports, a point load and a surface load
+  t.click('#tools button[data-mode="erase"]');
+  const ca = t.doc.getElementById('bClearAll'), full = JSON.stringify(t.S()), S0 = t.S();
+  ok(S0.prims.length === 3 && S0.supports.length === 2 && S0.ploads.length === 1 && S0.dloads.length === 1, 'clear all: the portal has every kind of item');
+  ok(!t.hidden('oErase') && ca && !ca.hidden && t.text('bClearAll') === 'Clear all', 'clear all sits on the erase row', ca && t.text('bClearAll'));
+  t.click('#bClearAll');
+  ok(JSON.stringify(t.S()) === full && /again/.test(t.text('bClearAll')) && ca.classList.contains('on'), 'clear all asks for a second tap', t.text('bClearAll'));
+  t.tapWorld([40, 40]);                                               // a tap on empty space calls it off
+  ok(JSON.stringify(t.S()) === full && t.text('bClearAll') === 'Clear all' && !ca.classList.contains('on'), 'a tap on the drawing calls clear all off', t.text('bClearAll'));
+  t.click('#bClearAll'); t.click('#bClearAll');                       // a double tap is not a yes
+  ok(JSON.stringify(t.S()) === full && /again/.test(t.text('bClearAll')), 'a quick double tap does not clear', t.text('bClearAll'));
+  await t.wait(450); t.click('#bClearAll');
+  ok(false === t.hidden('oDraw') && t.ui().mode === 'draw', 'clear all goes to Draw');
+  let SC = t.S();
+  ok(!SC.prims.length && !SC.supports.length && !SC.ploads.length && !SC.dloads.length, 'clear all empties lines, supports and loads', JSON.stringify(SC));
+  ok(/Sketch cleared/.test(t.text('toastText')) && !t.hidden('toast') && t.text('toastBtn') === 'Undo' && t.text('bClearAll') === 'Clear all', 'clear all says so and offers Undo', t.text('toastText'));
+  t.click('#toastBtn');
+  ok(JSON.stringify(t.S()) === full, 'Undo on the message brings the whole sketch back', JSON.stringify(t.S()));
+  t.click('#tools button[data-mode="erase"]'); t.click('#bClearAll');
+  t.click('#tools button[data-mode="support"]'); t.click('#tools button[data-mode="erase"]');
+  ok(JSON.stringify(t.S()) === full && t.text('bClearAll') === 'Clear all', 'changing tool calls clear all off', t.text('bClearAll'));
+  t.click('#bClearAll'); t.strokeWorld([[40, 40], [41, 41], [43, 42], [46, 44]]);   // moving the view between the taps calls it off as well
+  ok(JSON.stringify(t.S()) === full && t.text('bClearAll') === 'Clear all', 'a drag on the drawing calls clear all off', t.text('bClearAll'));
+  t.click('#bClearAll'); t.click('#bMenu'); t.click('#menu [data-close]'); t.click('#bClearAll');
+  ok(JSON.stringify(t.S()) === full && /again/.test(t.text('bClearAll')), 'after a visit to the menu one tap only asks again', t.text('bClearAll'));
+  await t.wait(450); t.click('#bClearAll');                           // armed, then cleared
+  ok(t.S().prims.length === 0, 'clear all works again after being called off');
+  t.click('#bUndo');
+  ok(JSON.stringify(t.S()) === full, 'the top Undo button brings the whole sketch back too');
+  t.click('#tools button[data-mode="erase"]'); t.click('#bClearAll'); await t.wait(3700);
+  ok(JSON.stringify(t.S()) === full && t.text('bClearAll') === 'Clear all' && !ca.classList.contains('on'), 'clear all goes back by itself after a pause', t.text('bClearAll'));
+  t.click('#bClearAll');
+  ok(JSON.stringify(t.S()) === full && /again/.test(t.text('bClearAll')), 'after the pause one tap only asks again');
+  await t.wait(450); t.click('#bClearAll'); t.click('#tools button[data-mode="erase"]');
+  const undoBefore = t.doc.getElementById('bUndo').disabled;
+  t.click('#bClearAll');
+  ok(/nothing to clear/i.test(t.text('toastText')) && t.text('bClearAll') === 'Clear all' && t.ui().mode === 'erase' && t.doc.getElementById('bUndo').disabled === undoBefore, 'clear all on an empty sketch only says so', t.text('toastText'));
+  t.click('#bUndo'); ok(JSON.stringify(t.S()) === full, 'still one Undo back to the full sketch');
+  t.click('#bMenu'); t.click('#bClear'); t.click('#bClear');
+  ok(t.S().prims.length === 0 && t.hidden('menu'), 'the menu button still clears');
+  t.click('#bUndo'); t.click('#bUndo');                              // back to the single beam the next checks expect
+  ok(t.S().prims.length === 1, 'back to the sketch before the portal');
   // grid size and snap chip
   t.click('#bMenu'); const sg = t.doc.getElementById('selGrid'); sg.value = '0.25'; sg.dispatchEvent(new t.win.Event('change', { bubbles: true })); t.click('#menu [data-close]');
   ok(/0\.25 m/.test(t.text('tSnap')), 'grid chip shows the size', t.text('tSnap'));
