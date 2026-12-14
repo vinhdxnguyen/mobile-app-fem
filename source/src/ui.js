@@ -946,7 +946,7 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes };
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');
     if (ob) ob.hidden = false;

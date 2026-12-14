@@ -816,7 +816,6 @@
   function syncSheet() {
     var h = '';
     FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
-    if (window.FEMSketch3D) h += '<button class="btn" data-exs="floater">3D floater</button>';
     $('exSList').innerHTML = h;
     $('exSSub').textContent = EX.sub + '. ' + EX.text;
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
@@ -898,6 +897,8 @@
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
     menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
   };
+  /* the 2D menu's own examples, so that every menu offers the same list */
+  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + esc(b.getAttribute('data-ex')) + '">' + esc(b.textContent) + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');
@@ -926,7 +927,8 @@
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
     add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
       '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
-      '<h3>Examples</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<h3>Examples</h3><div class="btnrow" id="exS2">' + ex2Html() + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D floater</button>' : '') + '</div>' +
+      '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li>' +
@@ -940,8 +942,12 @@
       FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
       add(exRow.parentNode, h + '</div>', exRow.nextSibling);
     }
-    var m3 = $('model3'), row3 = m3 && m3.querySelector('.btnrow');
-    if (row3) add(m3, '<h3>More in 3D</h3><div class="btnrow"><button class="btn" data-exo="">Plates, shells and solids</button></div>', row3.nextSibling);
+    var m3 = $('model3'), row3 = m3 && (m3.querySelector('#ex3List') || m3.querySelector('.btnrow'));   // the floater's sheet lists the eight as well
+    if (row3) {
+      var h3 = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
+      FEMSX.LIST.forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(m3, h3 + '</div>', row3.nextSibling);
+    }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
   function pickExample(id) {
@@ -1027,6 +1033,11 @@
       var t = e.target.closest ? e.target.closest('[data-mode]') : null;
       if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
       if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
+    });
+    on('exS2', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-exs],[data-ex2]') : null; if (!b) return;
+      if (b.hasAttribute('data-exs')) { closeSheets(); pickExample(b.getAttribute('data-exs')); return; }
+      close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2'));   // a 2D example opens on the 2D screen
     });
     on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });

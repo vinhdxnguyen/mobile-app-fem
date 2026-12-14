@@ -792,6 +792,8 @@
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
     menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
   };
+  /* the 2D menu's own examples, so that every menu offers the same list */
+  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + b.getAttribute('data-ex') + '">' + b.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');
@@ -822,7 +824,8 @@
     var P = ' <span class="tag3">published</span>', A = ' <span class="tag3 a">assumed</span>';
     add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>3D floater</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
-      '<h3>Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
+      '<h3>Examples</h3><div class="btnrow" id="ex3List">' + ex2Html() + '<button class="btn cur" aria-current="true" data-x3>3D floater</button></div>' +
+      '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case.</p>' +
       '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
@@ -889,9 +892,13 @@
     if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { $('backdrop').click(); open(); });
     $('b3Fit').addEventListener('click', function () { cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
     $('b3Menu').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
-    $('b3Cases').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
+    $('b3Cases').addEventListener('click', function () {   // this chip goes straight to the cases, past the list of examples
+      syncSheet(); openSheet('model3');
+      var m = $('model3'), c = $('h3Cases'), hd = m.querySelector('.head'); if (c) m.scrollTop = Math.max(0, c.offsetTop - (hd ? hd.offsetHeight : 0) - 8);
+    });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-x3]', function (b) { b.addEventListener('click', closeSheets); });
+    each('#model3 [data-ex2]', function (b) { b.addEventListener('click', function () { close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2')); }); });   // a 2D example opens on the 2D screen
     each('#tools3 button[data-m3]', function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-m3')); }); });
     $('b3Solve').addEventListener('click', solve);
     $('b3Modes').addEventListener('click', function () { blurLoad(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });

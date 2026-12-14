@@ -128,6 +128,7 @@ table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes
 .sheet ul.l3 li{margin:3px 0}
 .sheet .field .name3{flex:1 1 auto}
 /* a sticky box is placed from the inside of the sheet's padding, so it is pulled up by that padding to sit at the very top */
+#model3 .btn.cur{border-color:var(--accent);color:var(--accent);font-weight:600}
 #model3 .head,#details3 .head{position:sticky;top:-14px;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
 #opts3 #res3Where{flex:0 0 auto}
 /* the section plane's own row: axis, position, side */
@@ -2117,7 +2118,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM;
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes };
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');
     if (ob) ob.hidden = false;
@@ -3585,6 +3586,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
     menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
   };
+  /* the 2D menu's own examples, so that every menu offers the same list */
+  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + b.getAttribute('data-ex') + '">' + b.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');
@@ -3615,7 +3618,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     var P = ' <span class="tag3">published</span>', A = ' <span class="tag3 a">assumed</span>';
     add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>3D floater</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
-      '<h3>Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
+      '<h3>Examples</h3><div class="btnrow" id="ex3List">' + ex2Html() + '<button class="btn cur" aria-current="true" data-x3>3D floater</button></div>' +
+      '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case.</p>' +
       '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
@@ -3682,9 +3686,13 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
     if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { $('backdrop').click(); open(); });
     $('b3Fit').addEventListener('click', function () { cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
     $('b3Menu').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
-    $('b3Cases').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
+    $('b3Cases').addEventListener('click', function () {   // this chip goes straight to the cases, past the list of examples
+      syncSheet(); openSheet('model3');
+      var m = $('model3'), c = $('h3Cases'), hd = m.querySelector('.head'); if (c) m.scrollTop = Math.max(0, c.offsetTop - (hd ? hd.offsetHeight : 0) - 8);
+    });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-x3]', function (b) { b.addEventListener('click', closeSheets); });
+    each('#model3 [data-ex2]', function (b) { b.addEventListener('click', function () { close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2')); }); });   // a 2D example opens on the 2D screen
     each('#tools3 button[data-m3]', function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-m3')); }); });
     $('b3Solve').addEventListener('click', solve);
     $('b3Modes').addEventListener('click', function () { blurLoad(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
@@ -5707,7 +5715,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
   function syncSheet() {
     var h = '';
     FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
-    if (window.FEMSketch3D) h += '<button class="btn" data-exs="floater">3D floater</button>';
     $('exSList').innerHTML = h;
     $('exSSub').textContent = EX.sub + '. ' + EX.text;
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
@@ -5789,6 +5796,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
     menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
   };
+  /* the 2D menu's own examples, so that every menu offers the same list */
+  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + esc(b.getAttribute('data-ex')) + '">' + esc(b.textContent) + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');
@@ -5817,7 +5826,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
     add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
       '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
-      '<h3>Examples</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<h3>Examples</h3><div class="btnrow" id="exS2">' + ex2Html() + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D floater</button>' : '') + '</div>' +
+      '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li>' +
@@ -5831,8 +5841,12 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
       FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
       add(exRow.parentNode, h + '</div>', exRow.nextSibling);
     }
-    var m3 = $('model3'), row3 = m3 && m3.querySelector('.btnrow');
-    if (row3) add(m3, '<h3>More in 3D</h3><div class="btnrow"><button class="btn" data-exo="">Plates, shells and solids</button></div>', row3.nextSibling);
+    var m3 = $('model3'), row3 = m3 && (m3.querySelector('#ex3List') || m3.querySelector('.btnrow'));   // the floater's sheet lists the eight as well
+    if (row3) {
+      var h3 = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
+      FEMSX.LIST.forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(m3, h3 + '</div>', row3.nextSibling);
+    }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
   function pickExample(id) {
@@ -5918,6 +5932,11 @@ if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
       var t = e.target.closest ? e.target.closest('[data-mode]') : null;
       if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
       if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
+    });
+    on('exS2', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-exs],[data-ex2]') : null; if (!b) return;
+      if (b.hasAttribute('data-exs')) { closeSheets(); pickExample(b.getAttribute('data-exs')); return; }
+      close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2'));   // a 2D example opens on the 2D screen
     });
     on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });

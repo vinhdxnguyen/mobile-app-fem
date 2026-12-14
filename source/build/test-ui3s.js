@@ -295,7 +295,8 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#plate', calm: true }); await t.wait(10);
   t.click('#bSMenu');
   ok(!t.hidden('modelS') && !t.hidden('backdrop'), 'the example sheet opens');
-  ok(sel(t, '#exSList [data-exs]').length === 9 && sel(t, '#exSList .cur').length === 1 && sel(t, '#exSList .cur')[0].textContent === 'Square plate', 'eight examples and the floater, the present one marked');
+  ok(sel(t, '#exSList [data-exs]').length === 8 && sel(t, '#exSList .cur').length === 1 && sel(t, '#exSList .cur')[0].textContent === 'Square plate', 'eight examples, the present one marked');
+  ok(sel(t, '#exS2 [data-ex2]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring' && sel(t, '#exS2 [data-exs="floater"]').length === 1, 'the sheet also offers the three 2D examples and the floater');
   ok(/256 shell elements with 4 nodes, 289 nodes, [\d,]+ unknowns\./.test(t.text('meshSInfo')), t.text('meshSInfo'));
   ok(sel(t, '[data-lv="1"]')[0].classList.contains('on') && t.doc.getElementById('bSReset').disabled, 'Normal mesh, and nothing to put back yet');
   ok(sel(t, '#matS input').length === 4 && t.doc.querySelector('[data-mat="t0"]').value === '20' && t.doc.querySelector('[data-mat="E"]').value === '210', 'thickness and material can be typed');
@@ -327,17 +328,50 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
 
   /* ---------- I. beside the floater and the 2D sketch ---------- */
   t = H.open({ hash: '#roof' }); await t.wait(10);
-  t.click('#bSMenu'); t.click('#exSList [data-exs="floater"]');
+  t.click('#bSMenu'); t.click('#exS2 [data-exs="floater"]');
   ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('modelS') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the example sheet');
-  ok(sel(t, '#model3 [data-exo]').length === 1, 'the floater sheet has a way to the examples');
-  t.click('#b3Menu'); t.click('#model3 [data-exo]');
-  ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'and back to the example that was open');
+  ok(sel(t, '#model3 [data-exo]').length === 8 && sel(t, '#model3 [data-ex2]').length === 3, 'the floater sheet lists the eight examples and the 2D ones');
+  t.click('#b3Menu'); t.click('#model3 [data-exo="roof"]');
+  ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'and an example picked there opens');
   ok(t.doc.querySelector('#top .brand').textContent === 'Barrel roof', 'with its title');
   t.frame(); ok(drawn(t) > 8000, 'drawn again');
   t.click('#bSBack'); ok(!t.ui().on && !t.win.FEMSketch3D.ui.on && t.shown('#tools') && t.doc.querySelector('#top .brand').textContent === brand0, 'Back goes to the 2D sketch');
   t.click('#bMenu'); t.click('#menu [data-ex="cantilever"]'); ok(t.win.FEMSketch.state().prims.length === 1 && t.win.FEMSketch.state().supports.length === 1, 'a 2D example still loads');
+  // every menu offers the same full list of examples, and each one opens on its own screen
+  const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
+  const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
+  ok(allEx.split('|').length === 12 && /^Cantilever\|Portal frame\|Ring\|3D floater\|Square plate\|/.test(allEx), 'the 2D menu lists all twelve examples: ' + allEx);
+  ok(labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]') === allEx, 'the floater menu lists the same twelve: ' + labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]'));
+  t.click('#bMenu'); t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
+  ok(labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]') === allEx, 'the plates, shells and solids menu lists the same twelve: ' + labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]'));
+  t.click('#exS2 [data-ex2="portal"]'); await t.wait(30);
+  ok(!t.ui().on && !F3.ui.on && t.shown('#tools') && !t.shown('#toolsS') && t.hidden('modelS') && t.hidden('backdrop'), 'a 2D example picked on the examples screen goes to the 2D sketch');
+  ok(two2().prims.length === 3 && two2().supports.length === 2 && two2().dloads.length === 1 && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the portal frame there');
+  ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast') && /"open":false/.test(t.win.localStorage.getItem(KEY)), 'with the 2D message, and the examples screen saved as closed');
+  t.click('#bUndo'); ok(two2().prims.length === 1 && two2().supports.length === 1, 'Undo brings back the sketch that was there');
+  t.click('#bMenu'); t.click('#b3Ex'); await t.wait(60); t.click('#b3Menu');
+  ok(F3.ui.on && !t.hidden('model3') && sel(t, '#ex3List .cur').length === 1, 'the floater menu marks the floater as the present example');
+  t.click('#ex3List .cur'); ok(F3.ui.on && t.hidden('model3') && t.hidden('backdrop'), 'picking the present example only closes the menu');
+  t.click('#b3Menu'); t.click('#model3 [data-ex2="ring"]'); await t.wait(30);
+  ok(!F3.ui.on && !t.ui().on && t.shown('#tools') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'a 2D example picked in the floater menu goes to the 2D sketch');
+  ok(two2().prims.length === 1 && two2().prims[0].kind === 'circle' && /"open":false/.test(t.win.localStorage.getItem('femsketch3d.v1')) && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the ring there, with the floater saved as closed');
+  ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast'), 'with the 2D message');
+  t.click('#bUndo'); ok(two2().prims.length === 1 && two2().prims[0].kind === 'line', 'Undo brings back the sketch that was there, on this path too');
+  t.click('#b3Open'); await t.wait(60); t.click('#b3Menu'); t.click('#model3 [data-exo="pipe"]'); await t.wait(30);
+  ok(t.ui().on && !F3.ui.on && t.S().id === 'pipe' && t.shown('#toolsS') && t.hidden('model3') && t.hidden('backdrop'), 'a solid example picked in the floater menu opens it');
+  t.click('#bSBack');
   ok(t.errors.length === 0, 'beside the others: no errors ' + t.errors.join(' | '));
   t.close();
+  // a link that names a 3D screen loses its ending when a 2D example is picked there, so a reload stays on the 2D sketch
+  t = H.open({ hash: '#floater' }); await t.wait(30);
+  ok(t.win.FEMSketch3D.ui.on && /#floater/.test(t.win.location.hash), 'the link opens the floater');
+  t.click('#b3Menu'); t.click('#model3 [data-ex2="cantilever"]'); await t.wait(30);
+  ok(!t.win.FEMSketch3D.ui.on && !t.ui().on && t.win.location.hash === '' && t.win.FEMSketch.state().prims.length === 1, 'a 2D example from the floater link drops the link ending: ' + t.win.location.hash);
+  ok(t.errors.length === 0, 'no errors ' + t.errors.join(' | ')); t.close();
+  t = H.open({ hash: '#roof' }); await t.wait(30);
+  t.click('#bSMenu'); t.click('#exS2 [data-ex2="ring"]'); await t.wait(30);
+  ok(!t.win.FEMSketch3D.ui.on && !t.ui().on && t.win.location.hash === '' && t.win.FEMSketch.state().prims[0].kind === 'circle', 'a 2D example from an example link drops the link ending: ' + t.win.location.hash);
+  ok(t.errors.length === 0, 'no errors ' + t.errors.join(' | ')); t.close();
   t = H.open({ hash: '#hole', dark: true }); await t.wait(10); t.frame(); ok(t.ui().on && drawn(t) > 8000 && t.errors.length === 0, 'dark colours work'); t.api().solve(); t.frame(); ok(t.errors.length === 0, 'and a result in dark'); t.close();
 
   /* ---------- J. points from the review ---------- */
