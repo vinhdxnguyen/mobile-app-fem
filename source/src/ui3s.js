@@ -37,7 +37,7 @@
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, hits = [];
   var ghost = null, ghostKey = '', insL = 0, insR = 0;
   var C = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
-  var ptrs = {}, gest = null, placed = [], camSaved = false;
+  var ptrs = {}, gest = null, placed = [], camSaved = false, undoCfg = null;
 
   /* ---------- saved state ---------- */
   function num(v, lo, hi, dflt) { v = +v; return isFinite(v) && v >= lo && v <= hi ? v : dflt; }
@@ -96,6 +96,13 @@
   /* ---------- the example and what is drawn of it ---------- */
   function region(name) { return name && EX ? EX.byName[name] || null : null; }
   function loadOn(name) { for (var i = 0; i < CFG.loads.length; i++) if (CFG.loads[i].r === name) return CFG.loads[i]; return null; }
+  /* what the Erase tool can take away: a support, or a load with a value */
+  function loaded(r) { var l = loadOn(r.name); return !!(l && l.v); }
+  function carries(r) { return !!CFG.sup[r.name] || loaded(r); }
+  function nCarried() { return Object.keys(CFG.sup).length + CFG.loads.filter(function (l) { return !!l.v; }).length + (CFG.g ? 1 : 0); }
+  /* the named edges and faces that the tool in hand lets you tap */
+  function offer(r) { return ui.mode === 'support' ? r.sup.length > 0 : ui.mode === 'load' ? r.loads.length > 0 : ui.mode === 'erase' ? carries(r) : false; }
+  function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
   function remodel() {
     EX = FEMSX.build(S.id, S.level) || FEMSX.build((S.id = 'plate'), S.level);
     CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
@@ -216,6 +223,7 @@
   /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
   function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; hideToast(); }
   function changed(what) {
+    if (undoCfg) hideToast();   // the Undo on show was for the set-up before this change
     ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
     if (what !== 1) ui.modes = null;
     if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = 'view';
@@ -287,7 +295,7 @@
     EX.regions.forEach(function (r) {
       var c = pal.dry;
       if (r.type === 'face') {
-        var l = loadOn(r.name), offered = pick && (ui.mode === 'support' ? r.sup.length : r.loads.length);
+        var l = loadOn(r.name), offered = offer(r);
         if (CFG.sup[r.name]) c = mix(c, pal.sup3, 0.42);
         if (l && l.v) c = mix(c, pal.load3, 0.26);
         if (offered) c = mix(c, pal.acc3, 0.12);
@@ -518,7 +526,7 @@
       ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
       EX.regions.forEach(function (r) {
         if (r.type !== 'edge') return;
-        var held = !!CFG.sup[r.name], offered = pick && (ui.mode === 'support' ? r.sup.length : r.loads.length), sel = pick && ui.sel === r.name;
+        var held = !!CFG.sup[r.name], offered = offer(r), sel = pick && ui.sel === r.name;
         if (!held && !offered && !sel) return;
         if (!edgePath(r)) return;
         ctx.strokeStyle = pal.halo; ctx.lineWidth = sel ? 8 : 6.5; ctx.stroke();
@@ -527,6 +535,12 @@
         else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
       });
       drawLoads(B);
+      if (ui.mode === 'erase') EX.regions.forEach(function (r) {   // what can be erased is named, with what it carries
+        if (!carries(r)) return;
+        var p = spot(r); if (!p) return;
+        var held = !!CFG.sup[r.name], ld = loaded(r);
+        tag(r.name + (p.behind ? ' (behind)' : ''), ld && held ? 'load and support' : ld ? 'load' : supText(r), p.x, p.y + (r.type === 'edge' ? 16 : 0), held && !ld ? pal.sup : pal.strong, r);
+      });
       if (pick) EX.regions.forEach(function (r) {
         if (!(ui.mode === 'support' ? r.sup.length : r.loads.length)) return;
         var p = spot(r); if (!p) return;
@@ -621,7 +635,7 @@
     ui.modes = { list: list, mass: r.mass, nRigid: r.modes.length - list.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
     /* show them at once, unless the user has gone on to something else in the meantime */
     if (ui.on && (from === undefined || (ui.mode === from && $('backdrop').hidden))) { hideToast(); setMode('modes'); }
-    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
+    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else if (!undoCfg) toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
     return true;
   }
   /* how many modes to ask for: a body that is not held at all has six that are no vibration */
@@ -646,7 +660,7 @@
         if (!job) { job = FEMSX.modesSteps(EX, CFG, askFor()); if (!job.ok) { fail(job.msg); return; } }
         done = job.round();
         if (done === 'illcond') { fail(FEMS.MSG.illcond); return; }
-        if (!done) { toast('Working out the vibration modes... round ' + job.st.it, '', 120000); setTimeout(step, 0); return; }
+        if (!done) { if (!undoCfg) toast('Working out the vibration modes... round ' + job.st.it, '', 120000); setTimeout(step, 0); return; }   // an Undo on show is left alone
         var r = job.end(); busy = false; busyKind = ''; modesDone(r, from);
       } catch (err) { if (window.console) console.error(err); fail('The calculation stopped on an unexpected error.'); }
     }
@@ -668,7 +682,7 @@
   function anchor2() { var t = two(); gest = { kind: 'two', cx: t.cx, cy: t.cy, d: t.d, moved: true }; }
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button > 2) return;
-    blurVal();
+    blurVal(); disarmS();
     if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
@@ -698,7 +712,7 @@
     else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
     else anchor2();
   }
-  function onWheel(e) { var p = pos(e), dy = +e.deltaY; if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
+  function onWheel(e) { var p = pos(e), dy = +e.deltaY; disarmS(); if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
   /* the named edge or face at a point of the screen, among those the test accepts: a label first, then an edge close by, then the face under the finger */
   function regionAt(x, y, ok) {
     var i, best = null, bd = 24 * 24;
@@ -733,15 +747,37 @@
       var sup = ui.mode === 'support', r = regionAt(x, y, function (q) { return sup ? q.sup.length > 0 : q.loads.length > 0; });
       if (!r) { toast(sup ? 'Tap one of the named edges or faces to choose how it is held.' : 'Tap one of the named edges or faces to put a load on it.'); return; }
       ui.sel = r.name; hideToast(); sync(); draw();
+    } else if (ui.mode === 'erase') {
+      var q = regionAt(x, y, carries);
+      if (!q) { if (!undoCfg) toast(!nCarried() ? 'There is nothing left to erase.' : nCarried() === 1 && CFG.g ? 'Only the own weight is left. Tap Remove own weight below.' : 'Tap a named edge or face to remove its load or support.'); return; }
+      var ld = loaded(q);   // a load goes first; a second tap takes the support
+      erase(ld ? 1 : 2, function () { if (ld) CFG.loads = CFG.loads.filter(function (l) { return l.r !== q.name; }); else delete CFG.sup[q.name]; }, (ld ? 'Load' : 'Support') + ' removed from ' + lower(q.name) + '.');
     } else if (ui.mode === 'result' && ui.result) { ui.probe = nearNode(x, y); draw(); }
   }
 
   /* ---------- controls ---------- */
-  function toast(msg, kind, ms) {
-    var t = $('toastS'); if (!ui.on || !t) return; t.textContent = msg; t.className = kind || ''; t.hidden = false;
-    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
+  function toast(msg, kind, ms, undo) {
+    var t = $('toastS'); if (!ui.on || !t) return; undoCfg = null; t.className = (kind || '') + (undo ? ' act' : ''); t.textContent = '';
+    if (undo) { var a = document.createElement('span'), b = document.createElement('button'); a.textContent = msg; b.id = 'bSUndo'; b.textContent = 'Undo'; t.appendChild(a); t.appendChild(b); undoCfg = undo; }
+    else t.textContent = msg;
+    t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
   }
-  function hideToast() { clearTimeout(toastTimer); var t = $('toastS'); if (t) t.hidden = true; }
+  function hideToast() { clearTimeout(toastTimer); undoCfg = null; var t = $('toastS'); if (t) t.hidden = true; }
+  /* Erase and Clear all can be taken back, one step at a time, for as long as their message is on show.
+     what: 1 a load went, 2 a support went, as for changed(). */
+  function snap() { return JSON.stringify({ sup: CFG.sup, loads: CFG.loads, g: CFG.g }); }
+  function erase(what, act, msg) {
+    var u = undoCfg, stack = u && u.id === S.id && u.cfg === CFG ? u.stack : [];
+    stack.push({ s: snap(), what: what }); act(); changed(what); syncInfo();
+    toast(msg, '', 7000, { id: S.id, cfg: CFG, stack: stack });
+  }
+  function undoErase() {
+    var u = undoCfg; if (!u || u.id !== S.id || u.cfg !== CFG || !u.stack.length) { hideToast(); return; }
+    var st = u.stack.pop(), q = JSON.parse(st.s); CFG.sup = q.sup; CFG.loads = q.loads; CFG.g = q.g; changed(st.what); syncInfo();
+    if (u.stack.length) toast('Brought back.', '', 7000, { id: S.id, cfg: CFG, stack: u.stack }); else toast('Brought back.');
+  }
+  var armS = 0, armSAt = 0;
+  function disarmS() { if (!armS) return; clearTimeout(armS); armS = 0; var b = $('bSClearAll'); b.textContent = 'Clear all'; b.classList.remove('on'); }
   function newLoad(r, k) {
     var d = null; EX.def.loads.forEach(function (l) { if (l.r === r.name && l.k === k && l.v) d = l; });
     var o = { r: r.name, k: k, v: d ? d.v : k === 'p' ? (SHELL ? 10e3 : 10e6) : k === 'f' ? 100e3 : k === 'w' ? 1e3 : k === 'h' ? SEA : 1000e3 };
@@ -757,9 +793,10 @@
   }
   function sync() {
     if (!EX) return;
+    disarmS(); $('bSNoGrav').hidden = !CFG.g;
     each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
     $('bSModes').classList.toggle('on', ui.mode === 'modes');
-    ['View', 'Support', 'Load', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
+    ['View', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
     $('tSMesh').classList.toggle('on', S.mesh);
     var cl = S.clip, sl = $('clipSPos'), st = clipStep(cl.axis), lo = BX[cl.axis][0], hi = BX[cl.axis][1];
     $('tSClip').classList.toggle('on', cl.on); $('clipS').hidden = !cl.on || !(ui.mode === 'view' || ui.mode === 'result' || ui.mode === 'modes'); $('hSView').hidden = cl.on;
@@ -892,6 +929,7 @@
     view: '<svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
     support: '<svg viewBox="0 0 24 24"><path d="M12 5l6 10H6z"/><path d="M4 19h16"/></svg>',
     load: '<svg viewBox="0 0 24 24"><path d="M12 3v14"/><path d="m6 12 6 6 6-6"/><path d="M5 21h14"/></svg>',
+    erase: '<svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>',
     modes: '<svg viewBox="0 0 24 24"><path d="M2 12c2.5-8 5-8 7.5 0s5 8 7.5 0 3.5-5 5-3"/></svg>',
     solve: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
@@ -917,13 +955,14 @@
       '<div id="oSLoad" class="orow" hidden><span class="hint" id="hSLoad">Tap a named edge or face to put a load on it.</span><span class="resmax" id="selSLoad" hidden></span><div class="seg" id="kindS" hidden></div>' +
       '<label class="val" id="valSWrap" hidden><input id="loadSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadSUnit"></span></label>' +
       '<div class="dirs" id="dirsS" hidden>' + dirs + '</div><button id="tSGrav" class="chip">Own weight</button></div>' +
+      '<div id="oSErase" class="orow" hidden><span class="hint">Tap a named edge or face to remove its load or support.</span><button id="bSNoGrav" class="chip" hidden>Remove own weight</button><button id="bSClearAll" class="chip danger">Clear all</button></div>' +
       '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><div class="seg"><button data-fs="s">Stress</button><button data-fs="u">Movement</button></div>' +
       '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="bSReplay" class="chip">Replay</button><button id="bSDetails" class="chip">Details</button></div>' +
       '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
       '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button></div>' +
       '</section><nav id="toolsS">' +
-      '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button>' +
+      '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button><button data-ms="erase">' + ICON.erase + '<span>Erase</span></button>' +
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
     add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
       '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
@@ -931,7 +970,7 @@
       '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
-      '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li>' +
+      '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li><li><b>Erase</b>: tap a named edge or face to remove its load or support. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
       '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by stress or by movement. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
@@ -953,14 +992,14 @@
   function pickExample(id) {
     if (id === 'floater') { close(); if (window.FEMSketch3D) window.FEMSketch3D.open(); return; }
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
-    cancelJob();
+    cancelJob(); if (undoCfg) hideToast();
     S.id = id; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
     remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
   }
   function setLevel(lv) {
     if (lv === S.level) return;
     var was = ui.mode === 'result' && !!ui.result;
-    cancelJob();
+    cancelJob(); if (undoCfg) hideToast();
     S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
     remodel(); save(); sync(); syncSheet(); drawNow();
     if (was) solve();
@@ -974,8 +1013,8 @@
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
     on('bSBack', 'click', close);
     each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); open(b.getAttribute('data-exo') || undefined); }); });
-    on('bSFit', 'click', function () { homeView(); fitView(); draw(); saveSoon(); });
-    on('bSMenu', 'click', function () { syncSheet(); openSheet('modelS'); });
+    on('bSFit', 'click', function () { disarmS(); homeView(); fitView(); draw(); saveSoon(); });
+    on('bSMenu', 'click', function () { disarmS(); syncSheet(); openSheet('modelS'); });
     on('bSExamples', 'click', function () { syncSheet(); openSheet('modelS'); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
@@ -1016,6 +1055,14 @@
       var l = loadOn(ui.sel); if (!l || l.k !== 'f') return;
       var q = b.getAttribute('data-ds'), d = [0, 0, 0]; d[+q.charAt(0)] = q.charAt(1) === '-' ? -1 : 1; l.d = d; changed(1);
     }); });
+    on('bSClearAll', 'click', function () {
+      if (!nCarried()) { disarmS(); toast('Nothing to clear.'); return; }
+      if (!armS) { this.textContent = 'Tap again to clear'; this.classList.add('on'); armSAt = Date.now(); armS = setTimeout(disarmS, 3500); return; }
+      if (Date.now() - armSAt < 400) return;   // a double tap is one tap made twice, not a yes
+      disarmS(); erase(2, function () { CFG.sup = {}; CFG.loads = []; CFG.g = 0; }, 'All supports and loads removed.');
+    });
+    on('bSNoGrav', 'click', function () { if (CFG.g) erase(1, function () { CFG.g = 0; }, 'Own weight removed.'); });
+    on('toastS', 'click', function (e) { if (e.target && e.target.id === 'bSUndo') undoErase(); });
     on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });
     each('[data-fs]', function (b) { b.addEventListener('click', function () { S.field = b.getAttribute('data-fs'); setField(false); save(); sync(); draw(); }); });
     on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });

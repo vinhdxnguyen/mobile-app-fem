@@ -51,7 +51,7 @@ It shows how the hull works as a frame: which members carry a load, how the forc
 
 ## Plates, shells and solids
 
-Eight more 3D examples are in the menu under **Plates, shells and solids (3D)**. The menu at the top right of every screen (2D sketch, 3D floater, and plates, shells and solids) lists all twelve examples; a 2D example picked from a 3D screen opens on the 2D sketch and replaces the sketch there, and **Undo** brings that sketch back. Each also opens from a link ending in `#plate`, `#panel`, `#roof`, `#tank`, `#box`, `#beam`, `#hole` or `#pipe`.
+Eight more 3D examples are in the menu under **Plates, shells and solids (3D)**. The menu at the top right of every screen (2D sketch, 3D floater, and plates, shells and solids) lists all twelve examples; a 2D example picked from a 3D screen opens on the 2D sketch and replaces the sketch there, and **Undo** brings that sketch back. Each also opens from a link ending in `#plate`, `#panel`, `#roof`, `#tank`, `#box`, `#beam`, `#hole` or `#pipe`. **Erase** on this screen removes the load or the support of the named edge or face you tap, and **Clear all** on its row, tapped twice, removes every support and load and the own weight while the mesh, thickness and material stay. The message that follows has an **Undo**; **Back to the starting set-up** in the menu brings the textbook case back.
 
 - **Plates and shells:** a square plate, a stiffened panel, a barrel roof under its own weight, a water tank, and a box girder.
 - **Solids:** a solid cantilever, a plate with a hole pulled along its length, and a thick pipe with pressure inside.

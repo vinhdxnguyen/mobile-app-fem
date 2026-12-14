@@ -479,6 +479,115 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t.close();
   for (const id of IDS) { t = H.open({ hash: '#' + id }); await t.wait(10); t.click('#tSClip'); t.frame(); ok(t.errors.length === 0 && drawn(t) > 0, id + ': the section draws without errors'); t.close(); }
 
+  /* the Erase tool: one tap takes a load or a support away, Clear all takes them all, and both can be taken back */
+  {
+    const names = (t) => t.api().labels().map((h) => h.r.name);
+    const undoBtn = (t) => t.doc.getElementById('bSUndo');
+    const ca = (t) => t.doc.getElementById('bSClearAll');
+    t = H.open({ hash: '#plate' }); await t.wait(10);
+    { const tools = sel(t, '#toolsS button').map((b) => b.textContent); ok(tools.join(',') === 'View,Support,Load,Erase,Solve,Modes', 'the plates screen has an Erase tool between Load and Solve (' + tools.join(',') + ')'); }
+    const nodes0 = t.ex().model.X.length, mats0 = JSON.stringify(t.cfg().mats), start = JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g });
+    t.click('[data-ms="erase"]'); t.frame();
+    ok(t.ui().mode === 'erase' && t.shown('#oSErase') && !t.shown('#oSView') && !t.shown('#oSSupport') && !t.shown('#oSLoad') && !t.shown('#clipS'), 'Erase shows its own row and no other');
+    ok(/remove its load or support/.test(t.text('oSErase')) && ca(t).textContent === 'Clear all' && ca(t).classList.contains('danger'), 'the row says what a tap does and holds Clear all');
+    ok(t.doc.querySelector('[data-ms="erase"]').classList.contains('on') && !t.doc.querySelector('[data-ms="view"]').classList.contains('on'), 'the Erase button is lit');
+    ok(names(t).sort().join() === 'Back edge,Front edge,Left edge,Plate,Right edge', 'everything that carries a load or a support is named (' + names(t).join() + ')');
+    ok(t.texts.slice(-14).indexOf('load') >= 0 && t.texts.slice(-14).filter((x) => x === 'Simply supported').length === 4, 'each name says what it carries');
+    t.tapScreen(4, 300); ok(/Tap a named edge or face/.test(toast(t)) && !undoBtn(t) && t.cfg().loads.length === 1, 'a tap beside everything changes nothing and says what to tap');
+    t.tapRegion('Plate');
+    ok(t.cfg().loads.length === 0 && Object.keys(t.cfg().sup).length === 4, 'a tap on the loaded plate takes its load away and leaves the supports');
+    ok(/^Load removed from plate\.Undo$/.test(toast(t)) && !!undoBtn(t) && t.doc.getElementById('toastS').classList.contains('act'), 'and says so, with an Undo that can be pressed (' + toast(t) + ')');
+    t.tapScreen(4, 300); ok(!!undoBtn(t), 'a tap beside everything leaves the Undo on show');
+    ok(t.ui().mode === 'erase', 'the Erase tool stays in hand');
+    t.frame(); ok(names(t).indexOf('Plate') < 0 && names(t).length === 4, 'the plate is no longer offered');
+    ok(JSON.parse(t.win.localStorage.getItem(KEY)).cfg.plate.loads.length === 0, 'the change is saved');
+    t.click('#bSUndo');
+    ok(JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g }) === start && /^Brought back\.$/.test(toast(t)) && !undoBtn(t) && !t.doc.getElementById('toastS').classList.contains('act'), 'Undo brings the load back');
+    ok(JSON.parse(t.win.localStorage.getItem(KEY)).cfg.plate.loads.length === 1, 'and that is saved too');
+    t.tapRegion('Left edge');
+    ok(!t.cfg().sup['Left edge'] && Object.keys(t.cfg().sup).length === 3 && t.cfg().loads.length === 1 && /^Support removed from left edge\.Undo$/.test(toast(t)), 'a tap on a held edge takes its support away (' + toast(t) + ')');
+    t.tapRegion('Right edge'); t.click('#bSUndo');
+    ok(!t.cfg().sup['Left edge'] && t.cfg().sup['Right edge'] === 'ss' && /^Brought back\.Undo$/.test(toast(t)), 'Undo takes back the last erase, and offers the one before');
+    t.click('#bSUndo'); ok(t.cfg().sup['Left edge'] === 'ss' && !undoBtn(t), 'a second Undo takes back the one before');
+    t.tapRegion('Left edge'); await t.wait(3700); ok(!!undoBtn(t), 'the Undo stays longer than a plain message');
+    await t.wait(3500); ok(toast(t) === '' && !t.cfg().sup['Left edge'], 'and goes after about seven seconds, with the erase kept');
+    /* Clear all */
+    const before = JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g });
+    t.click('#bSClearAll');
+    ok(ca(t).textContent === 'Tap again to clear' && ca(t).classList.contains('on') && t.cfg().loads.length === 1, 'the first tap on Clear all only asks');
+    t.click('#bSClearAll'); ok(t.cfg().loads.length === 1 && ca(t).classList.contains('on'), 'a double tap is not a yes');
+    t.tapScreen(4, 300); ok(ca(t).textContent === 'Clear all' && !ca(t).classList.contains('on') && t.cfg().loads.length === 1, 'a touch on the picture calls it off');
+    t.click('#bSClearAll'); t.doc.getElementById('cvS').dispatchEvent(new t.win.WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true })); ok(!ca(t).classList.contains('on'), 'so does the wheel');
+    t.click('#bSClearAll'); t.click('#bSFit'); ok(!ca(t).classList.contains('on'), 'and Fit');
+    t.click('#bSClearAll'); t.click('[data-ms="load"]'); ok(!ca(t).classList.contains('on') && ca(t).textContent === 'Clear all', 'and another tool');
+    t.click('[data-ms="erase"]'); t.click('#bSClearAll'); t.click('#bSMenu'); ok(!ca(t).classList.contains('on'), 'and the menu'); t.click('#modelS [data-xs]');
+    t.click('[data-ms="erase"]'); t.click('#bSClearAll'); await t.wait(3650); ok(!ca(t).classList.contains('on') && t.cfg().loads.length === 1, 'and waiting');
+    t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll');
+    ok(Object.keys(t.cfg().sup).length === 0 && t.cfg().loads.length === 0 && t.cfg().g === 0, 'the second tap removes every support and load');
+    ok(/^All supports and loads removed\.Undo$/.test(toast(t)) && ca(t).textContent === 'Clear all' && !ca(t).classList.contains('on'), 'and says so, with Undo');
+    ok(t.ex().model.X.length === nodes0 && JSON.stringify(t.cfg().mats) === mats0 && t.ui().mode === 'erase', 'the mesh, the thickness and the material stay');
+    t.frame(); ok(names(t).length === 0 && t.errors.length === 0, 'nothing is left to tap');
+    { const sv = JSON.parse(t.win.localStorage.getItem(KEY)).cfg.plate; ok(Object.keys(sv.sup).length === 0 && sv.loads.length === 0, 'the empty set-up is saved'); }
+    t.click('#bSMenu'); ok(!t.doc.getElementById('bSReset').disabled, 'the menu offers the starting set-up');
+    t.click('#bSUndo'); ok(JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g }) === before, 'Undo brings them all back');
+    t.click('#bSReset'); t.click('[data-ms="erase"]'); t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); t.click('#bSMenu'); t.click('#bSUndo');
+    ok(t.doc.getElementById('bSReset').disabled, 'an Undo with the menu open puts the menu right as well'); t.click('#modelS [data-xs]');
+    t.tapRegion('Left edge'); t.click('#bSUndo');
+    t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); ok(!!undoBtn(t), 'cleared again');
+    t.click('[data-ms="load"]'); t.click('#tSGrav'); ok(!undoBtn(t) && t.cfg().g === 1, 'a later change ends the Undo');
+    t.click('#tSGrav'); t.click('[data-ms="erase"]');
+    t.click('#bSClearAll'); ok(/^Nothing to clear\.$/.test(toast(t)) && !ca(t).classList.contains('on'), 'with nothing left Clear all says so');
+    t.tapScreen(200, 300); ok(/nothing left to erase/.test(toast(t)), 'and so does a tap');
+    t.click('#bSSolve'); await until(() => !t.api().busy()); ok(t.errors.length === 0 && !t.ui().result && t.doc.getElementById('toastS').classList.contains('warn') && !/^Solving/.test(toast(t)), 'Solve on the bare plate gives a warning and no error (' + toast(t) + ')');
+    t.click('#bSMenu'); ok(!t.doc.getElementById('bSReset').disabled, 'Back to the starting set-up is on offer after a clear'); t.click('#bSReset');
+    ok(JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g }) === start, 'and brings the textbook case back');
+    /* an Undo does not outlive a change of example or mesh */
+    t.click('[data-ms="erase"]'); t.tapRegion('Plate'); ok(!!undoBtn(t), 'erased once more');
+    t.api().pick('beam'); ok(toast(t) === '' && t.cfg().loads.length === 1, 'another example takes the Undo down');
+    t.api().pick('plate'); ok(t.cfg().loads.length === 0, 'the plate kept its erased load');
+    t.click('[data-ms="erase"]'); t.tapRegion('Back edge'); t.api().level(0); ok(toast(t) === '' && !t.cfg().sup['Back edge'], 'another mesh takes the Undo down too');
+    t.close();
+    /* own weight, a face that carries both, and a result on show */
+    t = H.open({ hash: '#roof' }); await t.wait(10); t.click('[data-ms="erase"]'); t.frame();
+    ok(t.cfg().g === 1 && names(t).sort().join() === 'Left end,Right end', 'the roof starts with its own weight and two held ends');
+    ok(t.shown('#bSNoGrav') && t.text('bSNoGrav') === 'Remove own weight', 'the Erase row offers to remove the own weight');
+    t.tapScreen(40, 22); ok(t.cfg().g === 1, 'a tap at the top left of the picture does not remove it');
+    t.click('#bSNoGrav'); ok(t.cfg().g === 0 && /^Own weight removed\.Undo$/.test(toast(t)) && Object.keys(t.cfg().sup).length === 2 && !t.shown('#bSNoGrav'), 'its button removes it and then goes');
+    t.click('#bSUndo'); ok(t.cfg().g === 1 && t.shown('#bSNoGrav'), 'and Undo brings both back');
+    t.tapRegion('Left end'); t.tapRegion('Right end'); await t.wait(7200); t.tapScreen(200, 300); ok(/Only the own weight is left/.test(toast(t)), 'with only the weight left, a miss says where to tap');
+    t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); ok(t.cfg().g === 0, 'Clear all switches the own weight off as well');
+    t.close();
+    t = H.open({ hash: '#hole' }); await t.wait(10);
+    t.cfg().loads.push({ r: 'Left end', k: 'f', v: 5e5, d: [1, 0, 0] }); t.api().changed(1);
+    t.click('[data-ms="erase"]'); t.frame(); ok(t.texts.slice(-20).indexOf('load and support') >= 0, 'a face that carries both says so');
+    t.tapRegion('Left end'); ok(t.cfg().sup['Left end'] === 'fix' && !t.cfg().loads.some((l) => l.r === 'Left end'), 'its load goes with the first tap');
+    t.tapRegion('Left end'); ok(!t.cfg().sup['Left end'] && /^Support removed from left end\.Undo$/.test(toast(t)), 'and its support with the second');
+    t.click('#bSUndo'); ok(t.cfg().sup['Left end'] === 'fix' && !t.cfg().loads.some((l) => l.r === 'Left end'), 'Undo brings the support back');
+    t.click('#bSUndo'); ok(t.cfg().loads.some((l) => l.r === 'Left end' && l.v === 5e5), 'and once more the load');
+    t.close();
+    t = H.open({ hash: '#beam' }); await t.wait(10); t.api().solve(); await solved(t);
+    ok(t.ui().mode === 'result', 'a result is on show');
+    t.click('[data-ms="erase"]'); t.frame(); ok(t.ui().mode === 'erase' && names(t).sort().join() === 'Built-in end,Free end', 'Erase works from a result');
+    t.tapRegion('Free end'); ok(!t.ui().result && t.ui().mode === 'erase' && t.cfg().loads.length === 0, 'erasing the load takes the old result away');
+    t.click('#bSUndo'); t.api().modes(); await until(() => !!t.ui().modes && !t.api().busy(), 20000); t.click('[data-ms="erase"]');
+    t.tapRegion('Free end'); ok(!!t.ui().modes, 'the vibration modes do not depend on a load, so they stay');
+    t.click('#bSUndo'); ok(!!t.ui().modes && t.cfg().loads.length === 1, 'and stay when the load comes back');
+    t.tapRegion('Free end'); t.tapRegion('Built-in end'); ok(!t.ui().modes, 'erasing a support takes them away');
+    /* modes worked out in the background leave an Undo alone */
+    t.click('#bSUndo'); t.click('#bSUndo'); t.click('[data-ms="view"]'); t.click('#bSModes'); t.click('[data-ms="erase"]'); t.tapRegion('Free end');
+    await until(() => !!t.ui().modes && !t.api().busy(), 20000); ok(!!undoBtn(t) && /^Load removed from free end\.Undo$/.test(toast(t)), 'modes that finish in the background leave the Undo on show (' + toast(t) + ')');
+    t.close();
+    t = H.open({ hash: '#box' }); await t.wait(10); t.click('[data-ms="erase"]'); t.frame();
+    ok(names(t).indexOf('Free end') < 0 && names(t).sort().join() === 'Built-in end,End plate', 'a load with no value is not offered');
+    t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); ok(t.cfg().loads.length === 0, 'but Clear all removes it too');
+    t.close();
+    for (const id of IDS) { t = H.open({ hash: '#' + id, dark: id === 'tank' }); await t.wait(10); t.click('[data-ms="erase"]'); t.frame(); ok(t.errors.length === 0 && drawn(t) > 0 && names(t).length > 0, id + ': Erase draws without errors'); t.close(); }
+    /* the other two screens keep their own messages */
+    t = H.open({ hash: '#plate' }); await t.wait(10); t.click('[data-ms="erase"]'); t.tapRegion('Plate'); t.click('#bSBack');
+    ok(t.hidden('toastS') && !t.doc.getElementById('app').classList.contains('m3s'), 'leaving for the 2D sketch takes the message down');
+    t.close();
+  }
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('STOPPED', e && e.stack || e); console.log(pass + ' passed, ' + (fail + 1) + ' failed'); process.exit(1); });
