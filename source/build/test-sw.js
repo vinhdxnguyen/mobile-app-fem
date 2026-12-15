@@ -18,7 +18,7 @@ function world(net) {
   const ctx = { self, caches, fetch: (req) => net(abs(req)), Response: Res, URL, setTimeout, clearTimeout, Promise, console };
   vm.runInNewContext(fs.readFileSync('dist/pwa/sw.js', 'utf8').replace('const WAIT = 3000', 'const WAIT = 60'), ctx);
   const fire = (type, extra) => { let p; const e = Object.assign({ waitUntil: (x) => { p = x; }, respondWith: (x) => { p = x; } }, extra); handlers[type](e); return p; };
-  return { stores, fire, Res, get: (url, method) => fire('fetch', { request: { url: new URL(url, ORIGIN).href, method: method || 'GET' } }) };
+  return { stores, fire, Res, get: (url, method, mode) => fire('fetch', { request: { url: new URL(url, ORIGIN).href, method: method || 'GET', mode: mode || 'no-cors' } }) };
 }
 (async () => {
   const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'fem-sketch-180.png': 'I', 'fem-sketch-192.png': 'I', 'fem-sketch-512.png': 'I', 'fem-sketch-icon.svg': 'I', 'fem-sketch-32.png': 'I' };
@@ -46,10 +46,17 @@ function world(net) {
   ok((await w.get('')).body === 'APP v2', 'offline: the page opens from the saved copy, and it is the newest one seen');
   ok((await w.get('index.html?source=pwa')).body === 'APP v2', 'offline: index.html with a query still opens');
   ok((await w.get('fem-sketch-192.png')).body === 'I', 'offline: icon from the saved copy');
-  ok((await w.get('some/other/page')).body === 'APP v2', 'offline: an unknown address falls back to the app');
+  ok((await w.get('some/other/page', 'GET', 'navigate')).body === 'APP v2', 'offline: opening an unknown page falls back to the app');
+  const pic = await w.get('fem-sketch-180.png?v=9');
+  ok(pic.body === 'I', 'offline: an icon with a version query still comes from the saved copy');
+  const lost = await w.get('missing.png?v=2');
+  ok(lost.ok === false && lost.body !== 'APP v2', 'offline: a picture that is not saved is reported missing, never answered with the page');
   mode = 'hang';
   const t0 = Date.now(), r = await w.get('');
   ok(r.body === 'APP v2' && Date.now() - t0 < 1000, 'a stalled connection falls back to the saved copy after the wait');
+  let answered = false; w.get('missing.png').then(() => { answered = true; });
+  await new Promise((r) => setTimeout(r, 200));
+  ok(!answered, 'a stalled connection never answers a picture that is not saved with the page');
   mode = 'online';
   ok(w.get('', 'POST') === undefined, 'non-GET requests are left alone');
   ok(w.get('https://elsewhere.example/x') === undefined, 'requests to other sites are left alone');

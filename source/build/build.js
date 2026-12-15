@@ -21,7 +21,7 @@ if (/<\/script/i.test(core + ui + js3 + jsS)) throw new Error('script close tag 
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.
-const head = '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="fem-sketch-180.png?v=2">\n<link rel="icon" href="fem-sketch-icon.svg?v=2" type="image/svg+xml">\n<link rel="icon" href="fem-sketch-32.png?v=2" sizes="32x32" type="image/png">';
+const head = '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="fem-sketch-180.png?v=3">\n<link rel="icon" href="fem-sketch-icon.svg?v=3" type="image/svg+xml">\n<link rel="icon" href="fem-sketch-32.png?v=3" sizes="32x32" type="image/png">';
 
 fs.writeFileSync(path.join(out, 'pwa', 'manifest.webmanifest'), JSON.stringify({
   name: 'FEM Sketch', short_name: 'FEM Sketch', start_url: './', scope: './', display: 'standalone',
@@ -31,10 +31,9 @@ fs.writeFileSync(path.join(out, 'pwa', 'manifest.webmanifest'), JSON.stringify({
 const crypto = require('crypto');
 const pwaHtml = build(head, 'window.__PWA__=true;\n');
 fs.writeFileSync(path.join(out, 'pwa', 'index.html'), pwaHtml);
-const ver = crypto.createHash('sha1').update(pwaHtml).digest('hex').slice(0, 10);
-fs.writeFileSync(path.join(out, 'pwa', 'sw.js'), `// Keeps a copy of the app on the device so it opens with no connection.
+const swSrc = `// Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
-const CACHE = 'fem-sketch-${ver}';
+const CACHE = 'fem-sketch-__VER__';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png'];
 const WAIT = 3000;
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
@@ -42,12 +41,14 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.indexOf('fem-sketch-') === 0 && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 function isPage(u) { const p = new URL(u).pathname, base = new URL('./', self.location).pathname; return p === base || p === base + 'index.html'; }
-function saved(req) { return caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html')); }
+// Only a page opening falls back to the saved app; a picture or other file that is not saved stays missing, so it is never answered with the page.
+function saved(req, page) { return caches.match(req, { ignoreSearch: true }).then((hit) => hit || (page ? caches.match('index.html') : undefined)); }
 function newest(req) {
+  const page = req.mode === 'navigate' || isPage(req.url);
   return new Promise((resolve) => {
     let done = false;
     const give = (r) => { if (!done && r) { done = true; resolve(r); } };
-    const timer = setTimeout(() => { saved(req).then(give); }, WAIT);
+    const timer = setTimeout(() => { saved(req, page).then(give); }, WAIT);   // with nothing saved it keeps waiting for the network
     fetch(req).then((res) => {
       clearTimeout(timer);
       if (res && res.ok) {
@@ -55,7 +56,7 @@ function newest(req) {
         caches.open(CACHE).then((c) => { if (twin) { c.put('./', copy); c.put('index.html', twin); } else c.put(req, copy); });   // the page is kept under both of its addresses
       }
       give(res);
-    }).catch(() => { clearTimeout(timer); saved(req).then((hit) => give(hit || Response.error())); });
+    }).catch(() => { clearTimeout(timer); saved(req, page).then((hit) => give(hit || Response.error())); });
   });
 }
 self.addEventListener('fetch', (e) => {
@@ -63,7 +64,9 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(newest(req));
 });
-`);
+`;
+const ver = crypto.createHash('sha1').update(pwaHtml + swSrc).digest('hex').slice(0, 10);   // the page and the worker together, so a change to either replaces the saved copy
+fs.writeFileSync(path.join(out, 'pwa', 'sw.js'), swSrc.replace('__VER__', ver));
 
 // Icons: the deformed beam over its original line.
 const { createCanvas } = require('@napi-rs/canvas');
