@@ -7,7 +7,7 @@ It is one web page with no server behind it. Sketches are kept on the device tha
 ## Files
 
 - `index.html`: the whole app.
-- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
+- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`, `icon.svg`, `favicon-32.png`: let a phone save the app and open it with no connection.
 
 Keep all six files together at the top level of the repository.
 

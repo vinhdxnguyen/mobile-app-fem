@@ -74,7 +74,7 @@ It is a sketching and learning tool. Check anything that matters with your usual
 ## Files
 
 - `index.html`: the whole app.
-- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`: let a phone save the app and open it with no connection.
+- `sw.js`, `manifest.webmanifest`, `icon-180.png`, `icon-192.png`, `icon-512.png`, `icon.svg`, `favicon-32.png`: let a phone save the app and open it with no connection.
 - `source/src/`: the code the app is built from.
 - `source/build/`: the build script and the automated tests. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`.
 
