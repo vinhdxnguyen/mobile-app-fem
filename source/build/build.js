@@ -21,12 +21,12 @@ if (/<\/script/i.test(core + ui + js3 + jsS)) throw new Error('script close tag 
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.
-const head = '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="icon-180.png">\n<link rel="icon" href="icon.svg" type="image/svg+xml">\n<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">';
+const head = '<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="fem-sketch-180.png?v=2">\n<link rel="icon" href="fem-sketch-icon.svg?v=2" type="image/svg+xml">\n<link rel="icon" href="fem-sketch-32.png?v=2" sizes="32x32" type="image/png">';
 
 fs.writeFileSync(path.join(out, 'pwa', 'manifest.webmanifest'), JSON.stringify({
   name: 'FEM Sketch', short_name: 'FEM Sketch', start_url: './', scope: './', display: 'standalone',
   background_color: '#f6f7f9', theme_color: '#2563eb',
-  icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]
+  icons: [{ src: 'fem-sketch-192.png', sizes: '192x192', type: 'image/png' }, { src: 'fem-sketch-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }]
 }, null, 1));
 const crypto = require('crypto');
 const pwaHtml = build(head, 'window.__PWA__=true;\n');
@@ -35,7 +35,7 @@ const ver = crypto.createHash('sha1').update(pwaHtml).digest('hex').slice(0, 10)
 fs.writeFileSync(path.join(out, 'pwa', 'sw.js'), `// Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
 const CACHE = 'fem-sketch-${ver}';
-const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon.svg', 'favicon-32.png'];
+const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png'];
 const WAIT = 3000;
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -82,8 +82,8 @@ function icon(size) {
   g.beginPath(); g.moveTo(400, 372); g.lineTo(400, 420); g.moveTo(380, 400); g.lineTo(400, 424); g.lineTo(420, 400); g.lineWidth = 16; g.stroke();   // the load arrow at the tip
   return c.toBuffer('image/png');
 }
-[180, 192, 512].forEach((n) => fs.writeFileSync(path.join(out, 'pwa', 'icon-' + n + '.png'), icon(n)));
-['icon.svg', 'favicon-32.png'].forEach((f) => fs.copyFileSync(path.join(__dirname, f), path.join(out, 'pwa', f)));   // the browser tab and bookmark icon, the same beam with rounded corners
+[180, 192, 512].forEach((n) => fs.writeFileSync(path.join(out, 'pwa', 'fem-sketch-' + n + '.png'), icon(n)));
+['fem-sketch-icon.svg', 'fem-sketch-32.png'].forEach((f) => fs.copyFileSync(path.join(__dirname, f), path.join(out, 'pwa', f)));   // the browser tab and bookmark icon, the same beam with rounded corners
 console.log('built', single.length, 'bytes');
 
 // A folder and a zip ready to upload to a GitHub repository.
@@ -92,5 +92,5 @@ console.log('built', single.length, 'bytes');
   const zip = path.join(out, 'fem-sketch-github.zip');
   try { fs.unlinkSync(zip); } catch (e) { /* first build */ }
   fs.copyFileSync(path.join(__dirname, 'site-README.md'), path.join(out, 'pwa', 'README.md'));   // the how-to that travels with the six files
-  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon.svg', 'favicon-32.png', 'README.md'], { cwd: path.join(out, 'pwa') });
+  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'README.md'], { cwd: path.join(out, 'pwa') });
 })();

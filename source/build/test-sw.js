@@ -21,7 +21,7 @@ function world(net) {
   return { stores, fire, Res, get: (url, method) => fire('fetch', { request: { url: new URL(url, ORIGIN).href, method: method || 'GET' } }) };
 }
 (async () => {
-  const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'icon-180.png': 'I', 'icon-192.png': 'I', 'icon-512.png': 'I' };
+  const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'fem-sketch-180.png': 'I', 'fem-sketch-192.png': 'I', 'fem-sketch-512.png': 'I', 'fem-sketch-icon.svg': 'I', 'fem-sketch-32.png': 'I' };
   let mode = 'online', body = 'APP v1';
   const net = (u) => new Promise((res, rej) => {
     const rel = u.replace(ORIGIN, '').split('?')[0];
@@ -34,7 +34,7 @@ function world(net) {
   const w = world(net);
   await w.fire('install');
   const name = [...w.stores.keys()][0];
-  ok(w.stores.size === 1 && /^fem-sketch-[0-9a-f]{10}$/.test(name) && w.stores.get(name).size === 6, 'install saves all six files', [...w.stores.keys()]);
+  ok(w.stores.size === 1 && /^fem-sketch-[0-9a-f]{10}$/.test(name) && w.stores.get(name).size === 8, 'install saves all eight files', [...w.stores.keys()]);
   w.stores.set('fem-sketch-old', new Map([['x', 1]])); w.stores.set('someone-elses', new Map());
   await w.fire('activate');
   ok(!w.stores.has('fem-sketch-old') && w.stores.has('someone-elses') && w.stores.has(name), 'activate removes only this app\'s older copies');
@@ -45,7 +45,7 @@ function world(net) {
   mode = 'offline';
   ok((await w.get('')).body === 'APP v2', 'offline: the page opens from the saved copy, and it is the newest one seen');
   ok((await w.get('index.html?source=pwa')).body === 'APP v2', 'offline: index.html with a query still opens');
-  ok((await w.get('icon-192.png')).body === 'I', 'offline: icon from the saved copy');
+  ok((await w.get('fem-sketch-192.png')).body === 'I', 'offline: icon from the saved copy');
   ok((await w.get('some/other/page')).body === 'APP v2', 'offline: an unknown address falls back to the app');
   mode = 'hang';
   const t0 = Date.now(), r = await w.get('');
@@ -58,7 +58,7 @@ function world(net) {
   await new Promise((r) => setTimeout(r, 5));
   ok(![...w.stores.get(name).keys()].some((k) => /nope/.test(k)), 'failed answers are not saved');
   // install fails cleanly when a file is missing
-  const w2 = world((u) => Promise.resolve({ ok: !/icon-512/.test(u), clone() { return this; } }));
+  const w2 = world((u) => Promise.resolve({ ok: !/fem-sketch-512/.test(u), clone() { return this; } }));
   let threw = false; try { await w2.fire('install'); } catch (e) { threw = true; }
   ok(threw, 'install fails if a file is missing, so no half-saved copy is reported as ready');
   console.log(pass + ' passed, ' + fail + ' failed');
