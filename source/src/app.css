@@ -86,3 +86,8 @@ tr.cur td{color:var(--accent);font-weight:650}
 table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes th{padding:7px 3px;vertical-align:bottom}
 @media (max-width:400px){table.m3 th:nth-child(3),table.m3 td:nth-child(3){display:none}}
 .rfield{height:40px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--text);font-size:16px;padding:0 8px;max-width:100%}
+.rrow{margin-top:8px}
+.rr{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted)}
+.rr input,.rr select{height:40px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font-size:16px;padding:0 8px;-webkit-user-select:text;user-select:text}
+.rr input{width:96px;text-align:right}
+.chip:disabled{opacity:.4}

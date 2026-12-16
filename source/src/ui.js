@@ -1,13 +1,89 @@
 /* FEM Sketch user interface: touch drawing, supports, loads, solve, results, vibration modes. */
+/* The colour range and the units of the results, shared by the 2D, the plates, shells and solids, and the floater screens.
+   Values are kept in m and Pa; a unit only changes how they are shown and typed. */
+var FEMRange = (function () {
+  'use strict';
+  var UNITS = { u: [['mm', 1e3], ['m', 1]], s: [['MPa', 1e-6], ['kPa', 1e-3], ['Pa', 1]] };
+  function kindOf(id) { return id === 'u' ? 'u' : 's'; }
+  function unitOk(kd, u) { return UNITS[kd].some(function (q) { return q[0] === u; }) ? u : UNITS[kd][0][0]; }
+  function factor(kd, u) { var L = UNITS[kd]; for (var i = 0; i < L.length; i++) if (L[i][0] === u) return L[i][1]; return L[0][1]; }
+  function num(x) {   // three figures, thousands grouped
+    x = +(+x).toPrecision(12); var a = Math.abs(x); if (!isFinite(x)) return '–'; if (a < 1e-9) return '0';
+    if (a >= 1e4 && a < 1e15) return (x < 0 ? '-' : '') + Math.round(a).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return a >= 100 ? x.toFixed(0) : a >= 10 ? x.toFixed(1) : a >= 1 ? x.toFixed(2) : a >= 1e-3 ? String(+x.toPrecision(3)) : x.toExponential(1);
+  }
+  function plain(x) { return x === 0 ? '0' : String(+x.toPrecision(4)); }   // for a box to type in
+  /* the full range of a result: 0 to the largest, or the larger size either way on both sides of 0 for a signed one */
+  function auto(signed, lo, hi) { var m = signed ? Math.max(-lo, hi) : hi; if (!(m > 0)) m = 1; return signed ? [-m, m] : [0, m]; }
+  function t(v, R) { var x = (v - R[0]) / (R[1] - R[0]); return x < 0 ? 0 : x > 1 ? 1 : x; }
+  function fmt(v, kd, u) { u = unitOk(kd, u); return num(v * factor(kd, u)) + ' ' + u; }
+  /* the words at the two ends of the colour bar; a mark shows that some values lie beyond that end and take its colour */
+  function ends(c) {
+    var k = c.k, R = c.R, d = c.d, e = 1e-9 * Math.abs(R[1] - R[0]), z = R[0] < 0 && R[1] > 0 ? -R[0] / (R[1] - R[0]) : -1;
+    return { lo: (d[0] < R[0] - e ? '\u2264 ' : '') + num(R[0] * k), hi: (d[1] > R[1] + e ? '\u2265 ' : '') + num(R[1] * k),
+      zero: z > 0.2 && z < 0.8 ? z : -1, out: d[0] < R[0] - e || d[1] > R[1] + e };
+  }
+  /* whether a 0 fits on the colour bar between the two end words, in the font they were written in */
+  function zeroFits(ctx, lo, hi, x0, w, zx) {
+    var a = ctx.measureText(lo).width, b = ctx.measureText(hi).width, z = ctx.measureText('0').width / 2;
+    return x0 + a + 6 < zx - z && zx + z < x0 + w - b - 6;
+  }
+  function rowHtml(p) {
+    return '<div id="' + p + 'Range" class="orow rrow" hidden>' +
+      '<label class="rr"><span>Unit</span><select id="' + p + 'Unit" aria-label="Unit of the result"></select></label>' +
+      '<label class="rr"><span>From</span><input id="' + p + 'Min" type="number" inputmode="decimal" step="any" aria-label="Value at the first colour"></label>' +
+      '<label class="rr"><span>to</span><input id="' + p + 'Max" type="number" inputmode="decimal" step="any" aria-label="Value at the last colour"></label>' +
+      '<button id="' + p + 'Full" class="chip">Full range</button></div>';
+  }
+  /* o: field() the result on show as {id, signed}, or null when no result shows; data() its lowest and highest values in m or Pa;
+     unit(kind) and setUnit(kind, u) read and keep the unit; ranges() the ranges set by hand, by result; apply() shows the result again; toast(text) */
+  function control(p, o) {
+    var open = false;
+    function el(s) { return document.getElementById(p + s); }
+    function cur() {
+      var f = o.field(); if (!f) return null;
+      var kd = kindOf(f.id), u = unitOk(kd, o.unit(kd)), d = o.data(), own = o.ranges()[f.id];
+      return { f: f, kd: kd, u: u, k: factor(kd, u), d: d, R: own ? own.slice() : auto(f.signed, d[0], d[1]), own: !!own };
+    }
+    function fill(all) {
+      var c = cur(); if (!c) return;
+      var sel = el('Unit'), opts = UNITS[c.kd].map(function (q) { return q[0]; }).join('|');
+      if (sel.getAttribute('data-k') !== opts) { sel.innerHTML = UNITS[c.kd].map(function (q) { return '<option value="' + q[0] + '">' + q[0] + '</option>'; }).join(''); sel.setAttribute('data-k', opts); }
+      sel.value = c.u;
+      ['Min', 'Max'].forEach(function (s, i) { var b = el(s); if (all || document.activeElement !== b) b.value = plain(c.R[i] * c.k); });
+      el('Full').disabled = !c.own;
+    }
+    function commit() {
+      var c = cur(); if (!c) return;
+      var a = parseFloat(el('Min').value), b = parseFloat(el('Max').value);
+      if (!isFinite(a) || !isFinite(b)) { fill(true); return; }
+      if (!(b > a)) { o.toast('The top of the range has to be above the bottom. The colours are as they were.'); fill(true); return; }
+      var e = 1e-9 * (c.R[1] - c.R[0]) * c.k; if (Math.abs(a - c.R[0] * c.k) <= e && Math.abs(b - c.R[1] * c.k) <= e) return;   // the boxes as they were
+      o.ranges()[c.f.id] = [a / c.k, b / c.k]; o.apply(); fill(true);
+    }
+    function sync() {
+      var on = !!o.field();
+      el('RangeBtn').hidden = !on; el('RangeBtn').classList.toggle('on', open);
+      el('Range').hidden = !(on && open);
+      if (on && open) fill(false);
+    }
+    el('RangeBtn').addEventListener('click', function () { open = !open; sync(); });
+    el('Unit').addEventListener('change', function () { var c = cur(); if (!c) return; o.setUnit(c.kd, unitOk(c.kd, this.value)); o.apply(); fill(true); });
+    ['Min', 'Max'].forEach(function (s) { var b = el(s); b.addEventListener('change', commit); b.addEventListener('keydown', function (e) { if (e.key === 'Enter') b.blur(); }); });
+    el('Full').addEventListener('click', function () { var c = cur(); if (!c) return; delete o.ranges()[c.f.id]; o.apply(); fill(true); });
+    return { cur: cur, sync: sync, fill: fill, isOpen: function () { return open; } };
+  }
+  return { UNITS: UNITS, zeroFits: zeroFits, kindOf: kindOf, unitOk: unitOk, factor: factor, num: num, auto: auto, t: t, fmt: fmt, ends: ends, rowHtml: rowHtml, control: control };
+})();
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var hyp = Math.hypot, PI = Math.PI;
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
-  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
+  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
-  var ui = { mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down',
+  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down',
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
     modes: null, mi: 0, mAmp: 1, play: true, phase: 0 };                           // vibration modes: results, which one, drawn size, moving or held
   var undo = [], redo = [], ver = 0, cache = { ver: -1, keys: [], J: [] };
@@ -263,7 +339,7 @@
   function clearAll() {
     ui.pending = null; hideFit();
     commit(function () { S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 }; });
-    closeSheets(); setMode('draw'); view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; draw(); toast('Sketch cleared.', 'Undo', doUndo);
+    ui.ranges = {}; closeSheets(); setMode('draw'); view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; draw(); toast('Sketch cleared.', 'Undo', doUndo);
   }
   var armClear = 0, armAt = 0;   // the Erase row's Clear all waits for a second tap; a touch on the drawing, another tool or a pause calls it off
   function disarmClear() { if (!armClear) return; clearTimeout(armClear); armClear = 0; var b = $('bClearAll'); b.textContent = 'Clear all'; b.classList.remove('on'); }
@@ -294,6 +370,7 @@
         PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) { cfg.h = p[6]; cfg.hSet = true; } });
       }
       if (d && d.cfg && typeof d.cfg.field === 'string') cfg.field = fieldOf(d.cfg.field).id;
+      if (d && d.cfg) { cfg.unitU = FEMRange.unitOk('u', d.cfg.unitU); cfg.unitS = FEMRange.unitOk('s', d.cfg.unitS); }
       if (d && d.cfg) ['gridSnap', 'askFit'].forEach(function (k) { if (typeof d.cfg[k] === 'boolean') cfg[k] = d.cfg[k]; });
       if (!(S.nextId > 0)) S.nextId = 1;
       S.prims.forEach(function (p) { if (p.id >= S.nextId) S.nextId = p.id + 1; });
@@ -562,13 +639,19 @@
   function fieldVal(el, k, id) { return id === 'u' ? el.sm[k][4] : el.ss[k][id]; }
   /* The value a result reports and where: the highest, the lowest, or the largest either way for the axial stress. */
   function peakOf(r, f) { var P = r.peak[f.id]; return f.id === 'low' || f.id === 'p3' ? [P.lo, P.loAt] : f.id === 'ax' ? [P.v, P.vAt] : [P.hi, P.hiAt]; }
-  function fieldSpan(r, f) { var P = r.peak[f.id], m = f.signed ? Math.max(-P.lo, P.hi) : P.hi; return m > 0 ? m : 1; }
-  function fmtF(v, f) { return f.id === 'u' ? f3(v * 1e3) + ' mm' : f3(v / 1e6) + ' MPa'; }
+  /* The colour scale of a result: the range set by hand for it, or its full range, and the unit it is shown in. */
+  function scaleOf(r, f) {
+    var P = r.peak[f.id], kd = FEMRange.kindOf(f.id), u = unitOf(kd), own = ui.ranges[f.id], d = [P.lo, P.hi];
+    return { kd: kd, u: u, k: FEMRange.factor(kd, u), d: d, R: own ? own.slice() : FEMRange.auto(f.signed, d[0], d[1]), own: !!own };
+  }
+  function unitOf(kd) { return kd === 'u' ? cfg.unitU : cfg.unitS; }
+  function fmtF(v, f) { var kd = FEMRange.kindOf(f.id), u = unitOf(kd); return FEMRange.num(v * FEMRange.factor(kd, u)) + ' ' + u; }
+  function fmtU(v) { return fmtF(v, { id: 'u' }); }
   var PEAKW = { u: 'Largest movement', vm: 'Largest von Mises', top: 'Highest σxx', low: 'Lowest σxx', ax: 'Largest axial σxx', bend: 'Largest bending σxx', sh: 'Largest shear τxy', p1: 'Largest σ1', p3: 'Smallest σ3' };
   function peakText(r) { var f = fieldOf(cfg.field); return PEAKW[f.id] + ' ' + fmtF(peakOf(r, f)[0], f); }
   function drawResult(r) {
-    var sc = ui.scale * ui.anim, f = fieldOf(cfg.field), m = fieldSpan(r, f), i;
-    function tOf(v) { return f.signed ? 0.5 + v / (2 * m) : v / m; }
+    var sc = ui.scale * ui.anim, f = fieldOf(cfg.field), C = scaleOf(r, f), i;
+    function tOf(v) { return FEMRange.t(v, C.R); }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.setLineDash([]);
     r.elems.forEach(function (el) {
       var sm = el.sm; if (!sm) return;
@@ -583,17 +666,18 @@
     var up = q0[3] > Math.abs(q0[2]) * 0.5 ? mp[1] > 40 : mp[1] > ch - 40;
     if (!ui.readout) label((f.signed ? '' : 'max ') + fmtF(pk[0], f), mp[0], mp[1] + (up ? -19 : 19), pal.member, 'center', 12);
     /* colour legend, with the name of the result under it */
-    var lw = 96, lx = cw - lw - 12, ly = 12, g = ctx.createLinearGradient(lx, 0, lx + lw, 0);
+    var lw = 120, lx = cw - lw - 12, ly = 12, g = ctx.createLinearGradient(lx, 0, lx + lw, 0);
     for (i = 0; i <= 4; i++) g.addColorStop(i / 4, ramp(i / 4));
     ctx.fillStyle = g; ctx.fillRect(lx, ly, lw, 8);
-    if (f.signed) {
-      label(f3(-m / 1e6), lx, ly + 18, pal.text, 'left'); label('0', lx + lw / 2, ly + 18, pal.text, 'center'); label(f3(m / 1e6), lx + lw, ly + 18, pal.text, 'right');
-    } else { label('0', lx, ly + 18, pal.text, 'left'); label(fmtF(m, f), lx + lw, ly + 18, pal.text, 'right'); }
-    label(f.name + (f.signed ? ', MPa, plus in tension' : ''), lx + lw, ly + 34, pal.text, 'right', 11);
+    var E = FEMRange.ends(C);   // a mark at an end says that some values lie beyond it and take its colour
+    var hiT = E.hi + (f.signed ? '' : ' ' + C.u);
+    label(E.lo, lx, ly + 18, pal.text, 'left'); label(hiT, lx + lw, ly + 18, pal.text, 'right');
+    if (E.zero >= 0 && FEMRange.zeroFits(ctx, E.lo, hiT, lx, lw, lx + lw * E.zero)) label('0', lx + lw * E.zero, ly + 18, pal.text, 'center');
+    label(f.name + (f.signed ? ', ' + C.u + ', plus in tension' : '') + (C.own ? ', range set by hand' : ''), lx + lw, ly + 34, pal.text, 'right', 11);
     if (ui.readout) {
       var q = ui.readout, p = w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]), at = ui.readAt;
       ctx.fillStyle = pal.member; ctx.beginPath(); ctx.arc(p[0], p[1], 4.5, 0, 2 * PI); ctx.fill();
-      if (f.id === 'u' || !at || !at.el.ss) bubble(['moved ' + f3(q[4] * 1e3) + ' mm', 'sideways ' + f3(q[2] * 1e3) + ' mm', 'up ' + f3(q[3] * 1e3) + ' mm'], p[0], p[1]);
+      if (f.id === 'u' || !at || !at.el.ss) bubble(['moved ' + fmtU(q[4]), 'sideways ' + fmtU(q[2]), 'up ' + fmtU(q[3])], p[0], p[1]);
       else {
         var fs = at.el.fs[at.k];
         bubble([f.name + ' ' + fmtF(fieldVal(at.el, at.k, f.id), f), 'axial force ' + f3(fs[0] / 1e3) + ' kN' + (fs[0] > 0 ? ' (tension)' : fs[0] < 0 ? ' (compression)' : ''),
@@ -775,6 +859,7 @@
     var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : ui.qVal;
     if (document.activeElement !== inp) inp.value = val > 0 ? String(val) : '';
     if (ui.result) { $('resMax').textContent = peakText(ui.result); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); $('resField').value = cfg.field; }
+    if (ui.rg) ui.rg.sync();
     if (ui.modes) {
       var md = ui.modes.modes[ui.mi], nm = ui.modes.modes.length;
       $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz' + stars(md);
@@ -906,7 +991,8 @@
   }
   function details(r) {
     $('detTitle').textContent = 'Results';
-    var h = '<p>Largest movement</p><div class="big">' + f3(r.maxDisp * 1e3) + ' mm</div>';
+    var su = cfg.unitS, sk = FEMRange.factor('s', su);
+    var h = '<p>Largest movement</p><div class="big">' + fmtU(r.maxDisp) + '</div>';
     h += '<p>at x = ' + trim(r.maxAt[0], 2) + ' m, y = ' + trim(r.maxAt[1], 2) + ' m. The drawing shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     h += '<h3>Support reactions</h3><table><tr><th>Support at (x, y) m</th><th>Rx kN</th><th>Ry kN</th><th>M kN·m</th></tr>';
     r.reactions.forEach(function (q) {
@@ -914,11 +1000,11 @@
     });
     h += '<tr><th>Sum of reactions</th><th>' + f3(r.sums.rx) + '</th><th>' + f3(r.sums.ry) + '</th><th></th></tr>';
     h += '<tr><th>Sum of loads</th><th>' + f3(r.sums.fx) + '</th><th>' + f3(r.sums.fy) + '</th><th></th></tr></table>';
-    h += '<h3>Stresses</h3><table><tr><th>Result</th><th>MPa</th><th>at (x, y) m</th></tr>';
+    h += '<h3>Stresses</h3><table><tr><th>Result</th><th>' + su + '</th><th>at (x, y) m</th></tr>';
     LIVE.forEach(function (f) {
       if (f.id === 'u') return;
       var pk = peakOf(r, f), q = pk[1] ? pk[1].el.sm[pk[1].k] : null;
-      h += '<tr' + (f.id === cfg.field ? ' class="cur"' : '') + '><td>' + PEAKW[f.id] + '</td><td>' + f3(pk[0] / 1e6) + '</td><td>' + (q ? '(' + trim(q[0], 2) + ', ' + trim(q[1], 2) + ')' : '&ndash;') + '</td></tr>';
+      h += '<tr' + (f.id === cfg.field ? ' class="cur"' : '') + '><td>' + PEAKW[f.id] + '</td><td>' + FEMRange.num(pk[0] * sk) + '</td><td>' + (q ? '(' + trim(q[0], 2) + ', ' + trim(q[1], 2) + ')' : '&ndash;') + '</td></tr>';
     });
     h += '</table><p>Every member is a beam with the section in the menu, with its outer fibres h/2 = ' + trim(r.h / 2, 3) + ' cm above and below its centre. Stresses are in each member&rsquo;s own axes: x along it, y across it in the plane of the frame, z out of that plane. ' +
       '<b>&sigma;xx</b> is the stress along the member: the axial force over the area, plus or minus the bending moment over W = 2I/h = ' + trim(2 * r.I / r.h, 4) + ' cm&sup3;. Highest and lowest are the two outer fibres of a cross-section, plus in tension. ' +
@@ -942,7 +1028,7 @@
   };
   function loadExample(name) {
     var ex = EX[name]; if (!ex) return;
-    ui.pending = null; hideFit();
+    ui.pending = null; hideFit(); ui.ranges = {};
     commit(function () { S = JSON.parse(JSON.stringify(ex)); });
     closeSheets(); setMode('draw'); zoomFit(); draw();
     toast('Example loaded. Press Solve to see it deform, or Modes to see it vibrate.', 'Undo', doUndo);
@@ -983,6 +1069,15 @@
     $('bScaleUp').addEventListener('click', function () { ui.scale = niceStep(ui.scale, true); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bScaleDown').addEventListener('click', function () { ui.scale = niceStep(ui.scale, false); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bReplay').addEventListener('click', animate);
+    $('oResult').insertAdjacentHTML('afterend', FEMRange.rowHtml('rg'));
+    ui.rg = FEMRange.control('rg', {
+      field: function () { return ui.mode === 'result' && ui.result ? fieldOf(cfg.field) : null; },
+      data: function () { return scaleOf(ui.result, fieldOf(cfg.field)).d; },
+      unit: unitOf, setUnit: function (kd, u) { if (kd === 'u') cfg.unitU = u; else cfg.unitS = u; },
+      ranges: function () { return ui.ranges; },
+      apply: function () { save(); syncAll(); if (ui.result) details(ui.result); draw(); },
+      toast: function (m) { toast(m, null, null, 'warn'); }
+    });
     var rf = $('resField');
     var grp = document.createElement('optgroup'); grp.label = 'Stress, member axes: x along, y across';
     FIELDS.forEach(function (f) { var o = document.createElement('option'); o.value = f.id; o.textContent = f.menu; (f.group ? grp : rf).appendChild(o); });
@@ -1035,7 +1130,7 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS };
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');
     if (ob) ob.hidden = false;

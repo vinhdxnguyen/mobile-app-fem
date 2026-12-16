@@ -10,6 +10,50 @@ const fin = (a) => Array.from(a).every((x) => Number.isFinite(x));
 function change(t, id, v) { const s = t.doc.getElementById(id); s.value = v; s.dispatchEvent(new t.win.Event('change', { bubbles: true })); return s; }
 async function until(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 < (ms || 20000)) { if (fn()) return true; await new Promise((r) => setTimeout(r, 15)); } return false; }
 
+/* ---------- the colour range and the unit, for the result on show ----------
+   sc: { pre, readout, details() the Details text as HTML, frame() draws, toast() the toast text, name } */
+const UN = { u: [['mm', 1e3], ['m', 1]], s: [['MPa', 1e-6], ['kPa', 1e-3], ['Pa', 1]] };
+const nearRel = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1e-12, Math.abs(a), Math.abs(b));
+function rangeCheck(t, sc, id, where) {
+  const $ = (x) => t.doc.getElementById(sc.pre + x), kd = id === 'u' ? 'u' : 's', U = UN[kd], nm = where + ' ' + id + ' range: ';
+  const ui = sc.ui(), rg = ui.rg;
+  ok(!$('RangeBtn').hidden, nm + 'the Range button shows');
+  if (!rg.isOpen()) t.click('#' + sc.pre + 'RangeBtn');
+  ok(!$('Range').hidden, nm + 'the range row opens');
+  const opts = Array.from($('Unit').options).map((o) => o.value);
+  ok(opts.join() === U.map((q) => q[0]).join() && $('Unit').value === U[0][0], nm + 'units offered ' + opts.join(), $('Unit').value);
+  let c = rg.cur();
+  ok(c && Number.isFinite(c.d[0]) && Number.isFinite(c.d[1]) && c.R[1] > c.R[0] && !c.own && $('Full').disabled, nm + 'full range at first', c && JSON.stringify([c.d, c.R]));
+  ok(nearRel(+$('Max').value, +(c.R[1] * U[0][1]).toPrecision(4)) && nearRel(+$('Min').value || 0, +(c.R[0] * U[0][1]).toPrecision(4) || 0), nm + 'the boxes show the full range', $('Min').value + ' ' + $('Max').value);
+  // each unit: the readout, the boxes and Details follow
+  for (const [u, k] of U) {
+    change(t, sc.pre + 'Unit', u);
+    const txt = t.text(sc.readout);
+    ok(new RegExp('\\d ' + u + '$').test(txt) && !/NaN|undefined|Infinity/.test(txt), nm + 'readout in ' + u, txt);
+    ok(nearRel(+$('Max').value, +(c.R[1] * k).toPrecision(4)), nm + 'boxes in ' + u, $('Max').value + ' vs ' + c.R[1] * k);
+    const html = sc.details();
+    ok(kd === 'u' ? new RegExp('class="big">[-\\d.,e]+ ' + u + '<').test(html) : new RegExp('>(Lowest |Stress )?' + u + '<').test(html), nm + 'Details in ' + u);
+  }
+  change(t, sc.pre + 'Unit', U[0][0]);
+  // a narrower range: the marks at the ends where values lie beyond it
+  const k0 = U[0][1], a = c.R[0] + 0.25 * (c.R[1] - c.R[0]), b = c.R[0] + 0.75 * (c.R[1] - c.R[0]);
+  $('Min').value = String(a * k0); $('Max').value = String(b * k0);
+  t.texts.length = 0; $('Max').dispatchEvent(new t.win.Event('change', { bubbles: true })); sc.frame();
+  c = rg.cur();
+  ok(c.own && nearRel(c.R[0], a) && nearRel(c.R[1], b) && !$('Full').disabled && !!ui.ranges[id], nm + 'a range set by hand is kept', JSON.stringify(c.R));
+  const lo = c.d[0] < a - 1e-9 * (b - a), hi = c.d[1] > b + 1e-9 * (b - a), tx = t.texts.slice();
+  ok(tx.some((q) => q.indexOf('≤ ') === 0) === lo && tx.some((q) => q.indexOf('≥ ') === 0) === hi, nm + 'end marks ' + (lo ? '≤' : '') + (hi ? '≥' : '') + ' where values lie beyond', tx.join('|'));
+  ok(tx.some((q) => /range set by hand/.test(q)), nm + 'the legend says the range is set by hand', tx.join('|'));
+  // the wrong way round is refused and the range stays
+  $('Min').value = String(b * k0); $('Max').value = String(a * k0); $('Max').dispatchEvent(new t.win.Event('change', { bubbles: true }));
+  ok(/has to be above/.test(sc.toast()) && nearRel(rg.cur().R[0], a), nm + 'a top below the bottom is refused', sc.toast());
+  // Full range puts it back
+  t.click('#' + sc.pre + 'Full'); sc.frame();
+  c = rg.cur();
+  ok(!c.own && !ui.ranges[id] && $('Full').disabled, nm + 'Full range resets it');
+  ok(t.errors.length === 0, nm + 'no errors', t.errors);
+}
+
 /* ---------- 2D: the examples and drawn sketches of each kind ---------- */
 function arc(c, r, a0, a1, n) { const p = []; for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; p.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]); } return p; }
 const SKETCH = {
@@ -36,6 +80,7 @@ async function check2D(t, name) {
     const txt = t.text('resMax');
     ok(txt && !/NaN|undefined|Infinity/.test(txt) && (id === 'u' ? /mm/ : /MPa/).test(txt), '2D ' + name + ' ' + id + ' readout', txt);
     if (id !== 'u') { const P = r.peak[id]; ok(P && [P.hi, P.lo, P.v].filter((x) => x !== undefined).every(Number.isFinite), '2D ' + name + ' ' + id + ' finite peaks', JSON.stringify(P && [P.hi, P.lo])); }
+    rangeCheck(t, { pre: 'rg', readout: 'resMax', ui: () => t.ui(), details: () => t.doc.getElementById('detBody').innerHTML, frame: () => t.api().draw(), toast: () => t.text('toastText') }, id, '2D ' + name);
     t.ui().anim = 1; t.frame && t.frame();
   }
   ok(live === 9 && refused === 4, '2D ' + name + ' nine results and four refused', live + ' ' + refused);
@@ -67,6 +112,8 @@ async function checkS(t, name) {
       ok(txt && !/NaN|undefined|Infinity/.test(txt), '3D ' + name + ' ' + id + ' face ' + f + ' readout', txt);
       if (id !== 'u' && id !== 'vm') { const g = r.field.get(id, f); ok(fin(g.v) && Number.isFinite(g.hi) && Number.isFinite(g.lo), '3D ' + name + ' ' + id + ' face ' + f + ' finite'); }
     }
+    rangeCheck(t, { pre: 'rgS', readout: 'resSMax', ui: () => t.ui(), details: () => { t.click('#bSDetails'); const h = t.doc.getElementById('detSBody').innerHTML; t.click('#detailsS [data-xs]'); return h; },
+      frame: () => t.frame(), toast: () => t.doc.getElementById('toastS').textContent }, id, '3D ' + name);
     api.draw();
   }
   change(t, 'resSField', 'vm');
@@ -109,6 +156,9 @@ async function check3D(t, name) {
     const txt = t.text('res3Max');
     ok(txt && !/NaN|undefined|Infinity/.test(txt) && (id === 'u' ? /mm/ : /MPa/).test(txt), 'floater ' + name + ' ' + id + ' readout', txt);
     if (id !== 'u') ok(fin(t.ui().ss.v) && t.ui().ss.hi >= t.ui().ss.lo, 'floater ' + name + ' ' + id + ' finite on every surface point');
+    const s3 = { pre: 'rg3', readout: 'res3Max', ui: () => t.ui(), details: () => { t.click('#b3Details'); const h = t.doc.getElementById('det3Body').innerHTML; t.click('#details3 [data-x3]'); return h; }, frame: () => t.frame(), toast: () => t.text('toast3') };
+    rangeCheck(t, s3, id, 'floater ' + name);
+    if (id === 'u') { t.click('#t3Elastic'); rangeCheck(t, s3, id, 'floater ' + name + ', bending only'); t.click('#t3Elastic'); }
   }
   ok(refused === 3, 'floater ' + name + ' three components cannot arise in a beam', refused);
   t.click('#b3Details'); ok(/Stress in the member walls/.test(t.text('det3Body')) && !/NaN/.test(t.text('det3Body')), 'floater ' + name + ' details list the stresses'); t.click('#details3 [data-x3]');
