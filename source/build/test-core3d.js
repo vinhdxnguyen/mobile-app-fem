@@ -408,5 +408,60 @@ var E = 200e9, G = 79.3e9;
   const rb = F.solve(fb), vb = F.skinStress(F.skin(fb), rb, 'vm');
   close('14 floater with bar struts: von Mises peak follows the member results', vb.hi, Math.max(...Object.values(rb.memberForces).map((x) => x.sig)), 0.03);
 }
+/* 15. water: the Airy wave, wave pressure on a vertical cylinder, Morison force on a pile, buoyancy = weight, inertia relief */
+{
+  const rho = 1025, g = 9.81, H = 6, T = 10, h = 200, a = H / 2;
+  const w = F.airy({ H, T, h, dir: 0, phase: 0 });
+  close('15 Airy wave: w^2 = g k tanh(k h)', w.w * w.w, g * w.k * Math.tanh(w.k * h), 1e-12);
+  close('15 Airy wave, deep water: wavelength g T^2 / (2 pi)', w.L, g * T * T / (2 * PI), 1e-6);
+  const ws = F.airy({ H: 2, T: 8, h: 20 });
+  close('15 Airy wave, 20 m depth: w^2 = g k tanh(k h)', ws.w * ws.w, g * ws.k * Math.tanh(ws.k * 20), 1e-12);
+  // Froude-Krylov force on a vertical cylinder from the surface down to depth d: Fx = -rho g a r 2 pi J1(kr) sin(phase) (sinh kh - sinh k(h-d)) / (k cosh kh)
+  function J1(x) { let s = 0, f = 1; for (let m = 0; m < 30; m++) { if (m) f *= m; s += Math.pow(-1, m) / (f * f * (m + 1)) * Math.pow(x / 2, 2 * m + 1); } return s; }
+  const r = 6.25, d = 20;
+  [90, 37].forEach((ph) => {
+    const wv = F.airy({ H, T, h, dir: 0, phase: ph }), k = wv.k;
+    const res = F.surfaceForce([{ cyl: { c: [0, 0], r, z0: -d, z1: 15 } }], (x, y, z) => rho * wv.at(x, y, z, 0).p, 0);
+    const want = -rho * g * a * r * 2 * PI * J1(k * r) * Math.sin(ph * PI / 180) * (Math.sinh(k * h) - Math.sinh(k * (h - d))) / (k * Math.cosh(k * h));
+    close('15 wave pressure on a 12.5 m column, phase ' + ph + ': closed form with J1', res.F[0], want, 1e-6);
+  });
+  // Morison on one vertical pile, D = 2 m in 30 m of water, CD 1, CM 2
+  const D = 2, dp = 30, n = 30, nodes = [], elems = [], members = [{ id: 0, key: 'strut0', type: 'strut', name: 'Pile', idx: 0, elems: [], nodes: [] }];
+  for (let i = 0; i <= n; i++) nodes.push({ x: 0, y: 0, z: -dp + (dp + 5) * i / n });
+  for (let i = 0; i < n; i++) { elems.push({ a: i, b: i + 1, sec: 0, member: 0, ra: [0, 0, 0], rb: [0, 0, 0], vref: [1, 0, 0] }); members[0].elems.push(i); }
+  const pile = { nodes, elems, members, secs: [F.tube(D, 0.02)] };
+  const wk = F.airy({ H, T, h }), k = wk.k, om = wk.w, Ap = PI * D * D / 4;
+  const Wd = F.waterLoads(pile, { rho, g, zwl: 0, still: false, wave: { H, T, h, dir: 0, phase: 0 }, CD: 1, CM: 2 });
+  close('15 Morison drag on a pile under the crest: 1/2 rho CD D (a w)^2 integral of cosh^2/sinh^2', Wd.parts.morison.F[0],
+    0.5 * rho * D * (a * om) ** 2 * ((Math.sinh(2 * k * h) - Math.sinh(2 * k * (h - dp))) / (4 * k) + dp / 2) / Math.sinh(k * h) ** 2, 1e-6);
+  const Wi = F.waterLoads(pile, { rho, g, zwl: 0, still: false, wave: { H, T, h, dir: 0, phase: 90 }, CD: 1, CM: 2 });
+  close('15 Morison inertia on a pile at the zero crossing: rho CM A a w^2 integral of cosh/sinh', -Wi.parts.morison.F[0],
+    rho * 2 * Ap * a * om * om * (Math.sinh(k * h) - Math.sinh(k * (h - dp))) / (k * Math.sinh(k * h)), 1e-6);
+  const Wst = F.waterLoads(pile, { rho, g, zwl: 0, still: true, wave: null });
+  close('15 still water on the pile: lift = rho g A d', Wst.parts.still.F[2], rho * g * Ap * dp, 1e-9);
+  // the floater: buoyancy from the wetted surface equals rho g times its volume; afloat it balances its weight
+  const fl = F.floater({}), zwl = 0;
+  const B = F.buoyancy(fl, zwl, rho, g), V = F.hullVolume(fl);
+  close('15 floater: buoyancy at 20 m draft = rho g V', B, rho * g * V, 1e-4);
+  const Ws = F.waterLoads(fl, { rho, g, zwl, still: true });
+  close('15 floater: still-water pressure over the hull adds up to the buoyancy', Ws.parts.still.F[2], B, 1e-6);
+  ok('15 floater: still water gives no sideways force or moment', Math.hypot(Ws.parts.still.F[0], Ws.parts.still.F[1]) < 1e-6 * B && Math.hypot(...Ws.parts.still.M) < 1e-6 * B * 50);
+  const steel = F.steelMass(fl), top = 2250e3, ballast = B / g - steel - top;
+  const masses = [{ n: fl.col[0][6], m: top }], per = {}; let Lp = 0;
+  const Pp = F.prep(fl);
+  fl.members.filter((q) => q.type === 'pon').forEach((pm) => pm.elems.forEach((ei) => { const el = fl.elems[ei], L = Pp[ei].L; Lp += L; per[el.a] = (per[el.a] || 0) + L / 2; per[el.b] = (per[el.b] || 0) + L / 2; }));
+  Object.keys(per).forEach((nn) => masses.push({ n: +nn, m: ballast * per[nn] / Lp }));
+  { const zf = F.waterlineFor(fl, (steel + top + ballast) * g, rho, g); ok('15 floater: waterline found from the weight is the 20 m draft', Math.abs(zf) < 1e-4, 'waterline ' + zf.toExponential(2) + ' m'); }
+  const Ww = F.waterLoads(fl, { rho, g, zwl, still: true, wave: { H: 10, T: 12, h: 200, dir: 30, phase: 60 }, CD: 1, CM: 2 });
+  Object.assign(fl, { loads: Ww.loads, eloads: Ww.eloads, gravity: g, masses, relief: true });
+  const rr = F.solve(fl);
+  ok('15 floater afloat in waves with no supports: solved by inertia relief', rr.ok && !!rr.relief);
+  const tot = [0, 0, 0].map((_, i) => Ww.parts.still.F[i] + Ww.parts.wave.F[i] + Ww.parts.morison.F[i]);
+  tot[2] -= (steel + top + ballast) * g;
+  close('15 inertia relief: mass times acceleration equals the unbalanced load (x)', rr.relief.mass * rr.relief.a[0], tot[0], 1e-6);
+  close('15 inertia relief: mass times acceleration equals the unbalanced load (z)', rr.relief.mass * rr.relief.a[2], tot[2], 1e-6);
+  ok('15 inertia relief: loads plus inertia add up to zero', Math.hypot(...rr.sums.f.map((v, i) => v + rr.sums.r[i])) < 1e-6 * B);
+  delete fl.relief; ok('15 floater with no supports and no inertia relief is still refused', !F.solve(fl).ok);
+}
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

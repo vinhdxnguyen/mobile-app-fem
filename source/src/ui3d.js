@@ -20,11 +20,13 @@
     water: { name: 'Water spring' }
   };
   var AX = ['X', 'Y', 'Z'], UNIT = { F: 'MN', M: 'MN·m', q: 'kN/m' }, KIND = { F: 'Force', M: 'Moment', q: 'Line load' };
+  var TOPSIDE = 2254, DRAFT0 = 20;   // tower and turbine 1,263 t + 991 t (published); design draft 20 m
   var TOWER = 'c0:6', THRUST = 2.5, ARM = 135;
   var CASES = {
     thrust: { name: 'Thrust, afloat', supports: [['c0:0', 'water'], ['c1:0', 'water'], ['c2:0', 'water'], ['c3:0', 'water'], ['c1:2', 'hold']],
       loads: [{ key: TOWER, kind: 'F', axis: 0, val: THRUST }, { key: TOWER, kind: 'M', axis: 1, val: Math.round(THRUST * ARM) }], gravity: false },
     blocks: { name: 'Dry, on keel blocks', supports: [['c1:0', 'roller'], ['c2:0', 'roller'], ['c3:0', 'roller'], ['c1:0', 'hold']], loads: [], gravity: true },
+    waves: { name: 'Afloat in waves', supports: [], loads: [], gravity: true, water: true, wave: true },
     empty: { name: 'No supports or loads', supports: [], loads: [], gravity: false }
   };
   var STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
@@ -44,8 +46,11 @@
   function group0(t) { return { t: t, mat: 'steel', E: 200, G: 79.3, rho: 7850, fy: 355, nS: 0, aS: 100, nB: 0, tB: 12 }; }
   function opts0() { return { g: { cc: group0(50), oc: group0(50), pon: group0(50), st: group0(25) }, strut: 'beam', rigid: true }; }
   function matOf(a) { return a.mat === 'own' ? a : MATS[a.mat] || MATS.steel; }
+  /* water round the hull: still-water pressure, weight balanced by ballast or by the draft, and a linear wave */
+  function water0() { return { on: false, how: 'draft', draft: DRAFT0, ballast: 14500, top: TOPSIDE, rho: 1025, wave: false, H: 6, T: 10, h: 200, dir: 0, phase: 0, CD: 1, CM: 2 }; }
+  var WLIM = { draft: [1, 34.9], ballast: [0, 1e6], top: [0, 1e5], rho: [900, 1100], H: [0.01, 40], T: [1, 40], h: [5, 5000], dir: [-360, 360], phase: [-360, 360], CD: [0, 5], CM: [0, 5] };
   function defaults() {
-    var s = { v: 1, open: false, opts: opts0(), supports: [], loads: [], dloads: [], gravity: false, az: AZ0, el: EL0, mesh: false, unitU: 'mm', unitS: 'MPa', clip: { on: false, axis: 1, pos: 0, sgn: 1 } };
+    var s = { v: 1, open: false, opts: opts0(), supports: [], loads: [], dloads: [], gravity: false, water: water0(), az: AZ0, el: EL0, mesh: false, unitU: 'mm', unitS: 'MPa', clip: { on: false, axis: 1, pos: 0, sgn: 1 } };
     setCase(s, 'thrust'); return s;
   }
   function setCase(s, id) {
@@ -53,15 +58,25 @@
     s.supports = c.supports.map(function (q) { return { key: q[0], type: q[1] }; });
     s.loads = c.loads.map(function (q) { return { key: q.key, kind: q.kind, axis: q.axis, val: q.val }; });
     s.dloads = []; s.gravity = c.gravity;
+    if (!s.water) s.water = water0();
+    s.water.on = !!c.water; s.water.wave = !!c.wave;
+    if (c.water) { s.water.how = 'draft'; s.water.draft = DRAFT0; }
   }
   var S = defaults();
-  var ui = { on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, val: { F: 2.5, M: 100, q: 50 }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
+  var ui = { on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, vec: [1, 1, 0], useVec: false, wat: null, val: { F: 2.5, M: 100, q: 50 }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
     modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, sc: null, ranges: {}, uLo: 0, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
   var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, em = null, pal, brand0 = '', rx0 = 0, ry0 = 0, rx1 = -1, ry1 = -1;
   var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
   var toastTimer = null, raf = 0, animT0 = 0, saveTimer = null, ptrs = {}, gest = null, paused = false, calm = false, busy = false, glyphCol = null;
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  /* a load's direction: a vector of its own (kept with a positive value), or a sign along one axis */
+  function vecOk(d) { return Array.isArray(d) && d.length === 3 && d.every(function (v) { return isFinite(+v) && Math.abs(+v) <= 1e6; }) && Math.hypot(+d[0], +d[1], +d[2]) > 1e-9; }
+  function withVec(q, d) { if (vecOk(d) && q.val > 0) q.d = [+d[0], +d[1], +d[2]]; return q; }
+  function ldir(q) { if (q.d) { var l = Math.hypot(q.d[0], q.d[1], q.d[2]); return [q.d[0] / l, q.d[1] / l, q.d[2] / l]; } var e = [0, 0, 0]; e[q.axis] = q.val < 0 ? -1 : 1; return e; }
+  function vtxt(d) { return '(' + d.map(function (v) { return trim(v, 3); }).join(', ') + ')'; }
+  function dirText(q) { return q.d ? 'along ' + vtxt(q.d) : 'along ' + (q.val < 0 ? '−' : '+') + AX[q.axis]; }
+  function compText(q, unit) { var e = ldir(q), v = Math.abs(q.val); return AX.map(function (a, i) { return a + ' ' + f3(v * e[i]); }).join(', ') + ' ' + unit; }
   function clock() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
   /* a real material has G between E/3 and E/2 (Poisson's ratio 0.5 to 0) */
   function gOk(E, G) { return G >= E / 3 - 1e-9 && G <= E / 2 + 1e-9; }
@@ -100,8 +115,10 @@
       var c = d.clip || {};
       S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, pos: num(c.pos, -200, 200, 0), sgn: c.sgn === -1 ? -1 : 1 };
       if (Array.isArray(d.supports)) S.supports = d.supports.filter(function (q) { return q && typeof q.key === 'string' && typeof q.type === 'string' && has(SUP, q.type) && (q.type !== 'water' || q.key.charAt(0) === 'c'); }).map(function (q) { return { key: q.type === 'water' ? q.key.split(':')[0] + ':0' : q.key, type: q.type }; });
-      if (Array.isArray(d.loads)) S.loads = d.loads.filter(function (q) { return q && typeof q.key === 'string' && (q.kind === 'F' || q.kind === 'M') && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return { key: q.key, kind: q.kind, axis: q.axis | 0, val: +q.val }; });
-      if (Array.isArray(d.dloads)) S.dloads = d.dloads.filter(function (q) { return q && typeof q.member === 'string' && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return { member: q.member, axis: q.axis | 0, val: +q.val }; });
+      if (Array.isArray(d.loads)) S.loads = d.loads.filter(function (q) { return q && typeof q.key === 'string' && (q.kind === 'F' || q.kind === 'M') && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return withVec({ key: q.key, kind: q.kind, axis: q.axis | 0, val: +q.val }, q.d); });
+      if (Array.isArray(d.dloads)) S.dloads = d.dloads.filter(function (q) { return q && typeof q.member === 'string' && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return withVec({ member: q.member, axis: q.axis | 0, val: +q.val }, q.d); });
+      S.water = water0();
+      if (d.water && typeof d.water === 'object') { var wq = d.water; S.water.on = wq.on === true; S.water.wave = wq.wave === true; S.water.how = wq.how === 'ballast' ? 'ballast' : 'draft'; Object.keys(WLIM).forEach(function (k) { S.water[k] = num(wq[k], WLIM[k][0], WLIM[k][1], S.water[k]); }); }
       S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS);
       S.gravity = !!d.gravity; S.open = !!d.open; S.mesh = !!d.mesh; S.az = num(d.az, -1e3, 1e3, S.az); S.el = num(d.el, -1.5, 1.5, S.el);
       cam.az = S.az; cam.el = S.el;
@@ -140,21 +157,51 @@
     BB = BB.map(function (q) { return [Math.floor(q[0] * 4) / 4, Math.ceil(q[1] * 4) / 4]; });
     C = new Float32Array(nV); setClip();
     SK.faces.forEach(function (f) {
-      var z = 0; f.v.forEach(function (v) { z += SK.V[v][2]; }); z /= f.v.length; f.wet = z < -0.01;
+      var z = 0; f.v.forEach(function (v) { z += SK.V[v][2]; }); z /= f.v.length; f.zc = z; f.wet = z < -0.01;
       f.oid = f.kind === 'bulk' ? 2000 + f.member : f.kind === 'deck' ? 1000 : f.kind === 'keel' ? 1001 : f.kind === 'side' ? 1010 + f.member : f.kind === 'cap' ? 200 + 2 * f.member + (z > 0 ? 1 : 0) : 100 + f.member;
     });
     ui.result = null; ui.modes = null; D = null;
     return n0 - (S.supports.length + S.loads.length + S.dloads.length);
   }
+  function setWet() { var zw = S.water.on && ui.wat ? ui.wat.zwl : S.water.on ? GEO.zk + S.water.draft : 0; SK.faces.forEach(function (f) { f.wet = f.zc < zw - 0.01; }); }
   function applyCase() {
     M.supports = S.supports.map(function (q) {
       var n = keyIx[q.key];
       if (q.type === 'water') return { n: n, type: 'water', k: [0, 0, FEM3.waterSpring(+q.key.charAt(1)), 0, 0, 0] };
       return { n: n, type: q.type, fix: SUP[q.type].fix };
     });
-    M.loads = S.loads.map(function (q) { var f = [0, 0, 0, 0, 0, 0]; f[(q.kind === 'M' ? 3 : 0) + q.axis] = q.val * 1e6; return { n: keyIx[q.key], f: f }; });
-    M.dloads = S.dloads.map(function (q) { var w = [0, 0, 0]; w[q.axis] = q.val * 1e3; return { member: memIx[q.member], w: w }; });
+    M.loads = S.loads.map(function (q) { var f = [0, 0, 0, 0, 0, 0], e = ldir(q), o = q.kind === 'M' ? 3 : 0; for (var a = 0; a < 3; a++) f[o + a] = Math.abs(q.val) * e[a] * 1e6; return { n: keyIx[q.key], f: f }; });
+    M.dloads = S.dloads.map(function (q) { var e = ldir(q), v = Math.abs(q.val) * 1e3; return { member: memIx[q.member], w: [v * e[0], v * e[1], v * e[2]] }; });
     M.gravity = S.gravity ? 9.81 : 0;
+    M.eloads = []; M.masses = []; M.relief = false; ui.wat = null;
+    if (S.water.on) {
+      var w = waterState(); if (w.err) return w.err;
+      var wl = FEM3.waterLoads(M, { rho: S.water.rho, g: 9.81, zwl: w.zwl, still: true, wave: S.water.wave ? { H: S.water.H, T: S.water.T, h: S.water.h, dir: S.water.dir, phase: S.water.phase } : null, CD: S.water.CD, CM: S.water.CM });
+      M.loads = M.loads.concat(wl.loads); M.eloads = wl.eloads; M.masses = w.masses; M.gravity = 9.81;
+      M.relief = !S.supports.length;
+      w.parts = wl.parts; w.wave = wl.wave; ui.wat = w;
+    }
+    return null;
+  }
+  /* the floater in the water: where the waterline is, the ballast that balances it, and the masses (topside on the centre column, ballast spread along the pontoons) */
+  function ballastNodes() {
+    var per = {}, L = 0, P = FEM3.prep(M);
+    M.members.forEach(function (m) { if (m.type !== 'pon') return; m.elems.forEach(function (ei) { var el = M.elems[ei], l = P[ei].L; L += l; per[el.a] = (per[el.a] || 0) + l / 2; per[el.b] = (per[el.b] || 0) + l / 2; }); });
+    return Object.keys(per).map(function (n) { return { n: +n, share: per[n] / L }; });
+  }
+  function waterState() {
+    var W = S.water, g = 9.81, steel = FEM3.steelMass(M), top = W.top * 1000, zwl, ballast, B;
+    if (W.how === 'draft') {
+      zwl = GEO.zk + W.draft; B = FEM3.buoyancy(M, zwl, W.rho, g); ballast = B / g - steel - top;
+      if (ballast < 0) { var z0 = FEM3.waterlineFor(M, (steel + top) * g, W.rho, g); return { err: 'At ' + trim(W.draft, 2) + ' m draft the hull and topside weigh more than the water they push away. With no ballast it floats at ' + (z0 === null ? 'more than the full height' : trim(z0 - GEO.zk, 2) + ' m') + '. Make the draft deeper or the topside lighter.' }; }
+    } else {
+      ballast = W.ballast * 1000; zwl = FEM3.waterlineFor(M, (steel + top + ballast) * g, W.rho, g);
+      if (zwl === null) return { err: 'With this ballast and topside the floater weighs more than all the water the hull can push away, so it would sink. Take some ballast out.' };
+      B = FEM3.buoyancy(M, zwl, W.rho, g);
+    }
+    var masses = [{ n: keyIx[TOWER], m: top }];
+    if (ballast > 0) ballastNodes().forEach(function (q) { masses.push({ n: q.n, m: ballast * q.share }); });
+    return { zwl: zwl, draft: zwl - GEO.zk, steel: steel, top: top, ballast: ballast, buoy: B, masses: masses };
   }
   /* supports or loads changed: the result goes, the vibration modes of the free hull stay */
   function changed() { ui.result = null; D = null; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view'; save(); sync(); draw(); }
@@ -320,6 +367,8 @@
     ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w || 2.4; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
     head(x1, y1, hs); if (dbl) head(x1 - dx * hs * 0.8, y1 - dy * hs * 0.8, hs);
   }
+  function sdirV(B, e) { return [e[0] * B.r[0] + e[1] * B.r[1] + e[2] * B.r[2], -(e[0] * B.u[0] + e[1] * B.u[1] + e[2] * B.u[2]), e[0] * B.d[0] + e[1] * B.d[1] + e[2] * B.d[2]]; }
+  function waterTag() { var W = S.water; return 'Water ' + (W.how === 'draft' ? 'at ' + trim(W.draft, 2) + ' m draft' : 'with ' + grp(W.ballast) + ' t ballast') + (W.wave ? ', wave ' + trim(W.H, 2) + ' m, ' + trim(W.T, 2) + ' s' : '') + (S.supports.length ? '' : ', free'); }
   function sdir(B, axis, sign) { var e = [0, 0, 0]; e[axis] = sign; return [e[0] * B.r[0] + e[1] * B.r[1] + e[2] * B.r[2], -(e[0] * B.u[0] + e[1] * B.u[1] + e[2] * B.u[2]), e[0] * B.d[0] + e[1] * B.d[1] + e[2] * B.d[2]]; }
   function glyph(type, x, y) {
     var c = glyphCol || pal.sup;
@@ -358,7 +407,7 @@
       ctx.globalAlpha = 1;
       /* line loads */
       S.dloads.forEach(function (q) {
-        var id = memIx[q.member], sd = sdir(B, q.axis, q.val < 0 ? -1 : 1), l = Math.hypot(sd[0], sd[1]), pts = [], mid;
+        var id = memIx[q.member], sd = sdirV(B, ldir(q)), l = Math.hypot(sd[0], sd[1]), pts = [], mid;
         SK.axes.forEach(function (a) { if (a.member === id) { if (!pts.length) pts.push(a.v[0]); pts.push(a.v[1], a.v[2]); } });
         if (!pts.length) return; mid = pts[pts.length >> 1];
         ctx.globalAlpha = M.members[id].nodes.every(cutNode) ? FAINT : 1;
@@ -367,25 +416,26 @@
           ctx.strokeStyle = pal.load; ctx.lineWidth = 1.6; ctx.beginPath(); pts.forEach(function (v, k) { if (k) ctx.lineTo(sx(v) - ux, sy(v) - uy); else ctx.moveTo(sx(v) - ux, sy(v) - uy); }); ctx.stroke();
           pts.forEach(function (v) { arrow(sx(v) - ux, sy(v) - uy, sx(v), sy(v), pal.load, false, 1.8); });
           label(f3(Math.abs(q.val)) + ' kN/m', sx(mid) - ux * 1.7, sy(mid) - uy * 1.7, pal.load);
-        } else { pts.forEach(function (v) { ctx.fillStyle = pal.load; ctx.beginPath(); ctx.arc(sx(v), sy(v), 3, 0, 2 * PI); ctx.fill(); }); label(f3(Math.abs(q.val)) + ' kN/m ' + (q.val < 0 ? '−' : '+') + AX[q.axis], sx(mid), sy(mid) - 14, pal.load); }
+        } else { pts.forEach(function (v) { ctx.fillStyle = pal.load; ctx.beginPath(); ctx.arc(sx(v), sy(v), 3, 0, 2 * PI); ctx.fill(); }); label(f3(Math.abs(q.val)) + ' kN/m ' + (q.d ? vtxt(q.d) : (q.val < 0 ? '−' : '+') + AX[q.axis]), sx(mid), sy(mid) - 14, pal.load); }
       });
       ctx.globalAlpha = 1;
       /* point loads */
       S.loads.forEach(function (q) {
-        var v = SK.nodeV[keyIx[q.key]], x = sx(v), y = sy(v), sd = sdir(B, q.axis, q.val < 0 ? -1 : 1), l = Math.hypot(sd[0], sd[1]), txt = f3(Math.abs(q.val)) + ' ' + UNIT[q.kind];
+        var v = SK.nodeV[keyIx[q.key]], x = sx(v), y = sy(v), sd = sdirV(B, ldir(q)), l = Math.hypot(sd[0], sd[1]), txt = f3(Math.abs(q.val)) + ' ' + UNIT[q.kind];
         ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1;
         if (l < 0.18) {
           ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.6; ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * PI); ctx.stroke();
           ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(x, y, 8, 0, 2 * PI); ctx.stroke();
           if (sd[2] > 0) { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, 2 * PI); ctx.fill(); } else { ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke(); }
-          label(txt + ' ' + (q.val < 0 ? '−' : '+') + AX[q.axis], x, y - 18, pal.load); return;
+          label(txt + ' ' + (q.d ? vtxt(q.d) : (q.val < 0 ? '−' : '+') + AX[q.axis]), x, y - 18, pal.load); return;
         }
         var len = q.kind === 'M' ? 40 : 50, ux = sd[0] / l, uy = sd[1] / l;
         if (q.kind === 'M') { arrow(x, y, x + ux * len, y + uy * len, pal.load, true); label(txt, x + ux * (len + 8) + (ux < -0.3 ? -22 : ux > 0.3 ? 22 : 0), y + uy * (len + 10), pal.load); }
         else { arrow(x - ux * len, y - uy * len, x, y, pal.load, false); label(txt, x - ux * (len + 8) + (ux < -0.3 ? 20 : ux > 0.3 ? -20 : 0), y - uy * (len + 10), pal.load); }
       });
       ctx.globalAlpha = 1;
-      if (S.gravity) { arrow(18, 14, 18, 36, pal.load, false, 2); label('Own weight', 30, 25, pal.load, 'left'); }
+      if (S.gravity || S.water.on) { arrow(18, 14, 18, 36, pal.load, false, 2); label(S.water.on ? 'Own weight, topside and ballast' : 'Own weight', 30, 25, pal.load, 'left'); }
+      if (S.water.on) label(waterTag(), 30, 47, pal.load, 'left');
     }
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
@@ -497,9 +547,11 @@
   }
   function solve() {
     blurLoad();
-    var r;
-    try { applyCase(); r = FEM3.solve(M); }
+    var r, werr = null;
+    try { werr = applyCase(); if (!werr) r = FEM3.solve(M); }
     catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
+    if (werr) { toast(werr, 'warn', 7000); return false; }
+    setWet();
     if (!r.ok) {
       var msg = r.msg;
       if (r.error === 'unstable' && hasWater()) msg = 'Water springs only hold it up. Add a Sideways hold on one point so it cannot drift or turn.';
@@ -661,18 +713,20 @@
       changed(); return;
     }
     if (ui.mode === 'load') {
+      if (ui.kind === 'w') { toast('Water acts on the whole hull. Use Water settings to change it.'); return; }
+      if (ui.useVec && !vecOk(ui.vec)) { toast('The direction vector is zero. Give it at least one value that is not 0.', 'warn'); return; }
       var val = ui.val[ui.kind];
       if (!(val > 0)) { toast('Enter a load value first.', 'warn'); return; }
       if (ui.kind === 'q') {
         m = nearMember(x, y); if (m < 0) { toast('Tap a column, a pontoon or a strut.'); return; }
-        var mk = M.members[m].key; S.dloads = S.dloads.filter(function (q) { return !(q.member === mk && q.axis === ui.axis); });
-        S.dloads.push({ member: mk, axis: ui.axis, val: ui.sign * val });
-        toast('Line load ' + f3(val) + ' kN/m along ' + (ui.sign < 0 ? '−' : '+') + AX[ui.axis] + ' on ' + lower(M.members[m].name) + '.');
+        var mk = M.members[m].key, nq = newLoad({ member: mk }, val); S.dloads = S.dloads.filter(function (q) { return !(q.member === mk && sameDir(q, nq)); });
+        S.dloads.push(nq);
+        toast('Line load ' + f3(val) + ' kN/m ' + dirText(nq) + ' on ' + lower(M.members[m].name) + (nq.d ? ': ' + compText(nq, 'kN/m') : '') + '.');
       } else {
         n = nearNode(x, y); if (n < 0) { toast('Tap one of the points on the model.'); return; }
-        key = M.nodes[n].key; S.loads = S.loads.filter(function (q) { return !(q.key === key && q.kind === ui.kind && q.axis === ui.axis); });
-        S.loads.push({ key: key, kind: ui.kind, axis: ui.axis, val: ui.sign * val });
-        toast(KIND[ui.kind] + ' ' + f3(val) + ' ' + UNIT[ui.kind] + (ui.kind === 'M' ? ' about ' : ' along ') + (ui.sign < 0 ? '−' : '+') + AX[ui.axis] + ' on ' + lower(M.nodes[n].name) + '.');
+        key = M.nodes[n].key; var np = newLoad({ key: key, kind: ui.kind }, val); S.loads = S.loads.filter(function (q) { return !(q.key === key && q.kind === ui.kind && sameDir(q, np)); });
+        S.loads.push(np);
+        toast(KIND[ui.kind] + ' ' + f3(val) + ' ' + UNIT[ui.kind] + (ui.kind === 'M' ? ' about the axis ' : ' ') + dirText(np) + ' on ' + lower(M.nodes[n].name) + (np.d ? ': ' + compText(np, UNIT[ui.kind]) : '') + '.');
       }
       changed(); return;
     }
@@ -696,6 +750,8 @@
     toast(txt);
   }
   function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
+  function newLoad(q, val) { if (ui.useVec) { q.axis = 0; q.val = val; q.d = ui.vec.slice(); } else { q.axis = ui.axis; q.val = ui.sign * val; } return q; }
+  function sameDir(a, b) { var x = ldir(a), y = ldir(b); return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]) < 1e-9; }
 
   /* ---------- panels ---------- */
   function toast(msg, kind, ms) {
@@ -716,11 +772,19 @@
     $('h3Clip').hidden = !cl.on || !!M.inner;
     each('[data-s3]', function (b) { b.classList.toggle('on', b.getAttribute('data-s3') === ui.sup); });
     each('[data-k3]', function (b) { b.classList.toggle('on', b.getAttribute('data-k3') === ui.kind); });
-    each('[data-d3]', function (b) { var d = b.getAttribute('data-d3'); b.classList.toggle('on', +d.charAt(0) === ui.axis && (d.charAt(1) === '-' ? -1 : 1) === ui.sign); });
-    $('load3Unit').textContent = UNIT[ui.kind];
-    var inp = $('load3Val'); if (document.activeElement !== inp) inp.value = ui.val[ui.kind] > 0 ? String(ui.val[ui.kind]) : '';
-    $('t3Grav').classList.toggle('on', S.gravity);
-    $('h3Load').textContent = ui.kind === 'q' ? 'Tap a member. The load is spread along it.' : ui.kind === 'M' ? 'Tap a point. The moment turns about the chosen axis.' : 'Tap a point on the model.';
+    each('[data-d3]', function (b) { var d = b.getAttribute('data-d3'); b.classList.toggle('on', !ui.useVec && +d.charAt(0) === ui.axis && (d.charAt(1) === '-' ? -1 : 1) === ui.sign); });
+    var wk = ui.kind === 'w';
+    $('l3Val').hidden = wk; $('dirs3').hidden = wk; $('t3Water').hidden = !wk; $('b3Water').hidden = !wk;
+    $('t3Vec').classList.toggle('on', ui.useVec); $('vec3').hidden = !(ui.mode === 'load' && ui.useVec && !wk);
+    $('t3Water').classList.toggle('on', S.water.on); $('t3Water').textContent = S.water.on ? 'In water' : 'Not in water';
+    if (!wk) {
+      $('load3Unit').textContent = UNIT[ui.kind];
+      var inp = $('load3Val'); if (document.activeElement !== inp) inp.value = ui.val[ui.kind] > 0 ? String(ui.val[ui.kind]) : '';
+      [0, 1, 2].forEach(function (i) { var vi = $('v3' + i); if (document.activeElement !== vi) vi.value = trim(ui.vec[i], 4); });
+      vecLine();
+    }
+    $('t3Grav').classList.toggle('on', S.gravity || S.water.on);
+    $('h3Load').textContent = wk ? (S.water.on ? waterTag() + '. Solve to see the hull in the water.' : 'Switch the water on to put the floater in it.') : ui.kind === 'q' ? 'Tap a member. The load is spread along it.' : ui.kind === 'M' ? 'Tap a point. The moment turns about the chosen axis.' : 'Tap a point on the model.';
     if (ui.result) {
       var fq = fieldOf(ui.field), rs = $('res3Field'); if (rs && rs.value !== ui.field) rs.value = ui.field;
       if (stressShown()) $('res3Max').textContent = fq.signed ? fq.short + ' ' + FEMRange.num(ui.ss.lo * FEMRange.factor('s', S.unitS)) + ' to ' + fmtR(ui.ss.hi, 's') : (fq.id === 'vm' ? 'von Mises up to ' : 'τ up to ') + fmtR(ui.ss.hi, 's');
@@ -733,8 +797,27 @@
       $('res3Amp').textContent = 'swing ×' + trim(ui.amp, 2);
     }
   }
+  function vecLine() {
+    var c = $('v3Comp'); if (!c) return;
+    if (!vecOk(ui.vec)) { c.textContent = 'Give the vector at least one value that is not 0.'; return; }
+    var v = ui.val[ui.kind] > 0 ? ui.val[ui.kind] : 0, q = { val: v || 1, d: ui.vec, axis: 0 };
+    c.textContent = v ? '= ' + compText(q, UNIT[ui.kind]) : 'Enter a value to see its X, Y and Z parts.';
+  }
+  function syncWater() {
+    var W = S.water;
+    $('sw3Water').checked = W.on; $('sw3Wave').checked = W.wave;
+    each('[data-wh3]', function (b) { b.classList.toggle('on', b.getAttribute('data-wh3') === W.how); });
+    $('f3Draft').hidden = W.how !== 'draft'; $('f3Ballast').hidden = W.how !== 'ballast';
+    [['in3Draft', 'draft'], ['in3Ballast', 'ballast'], ['in3Top', 'top'], ['in3WRho', 'rho'], ['in3H', 'H'], ['in3T2', 'T'], ['in3Depth', 'h'], ['in3Dir', 'dir'], ['in3Phase', 'phase'], ['in3CD', 'CD'], ['in3CM', 'CM']].forEach(function (q) { var el = $(q[0]); if (document.activeElement !== el) el.value = trim(W[q[1]], 3); });
+    var st = waterState(), txt = 'Steel ' + grp(FEM3.steelMass(M) / 1000) + ' t, topside ' + grp(W.top) + ' t. ';
+    if (st.err) txt += st.err;
+    else txt += (W.how === 'draft' ? 'The ballast that balances them at this draft: ' + grp(st.ballast / 1000) + ' t.' : 'With this ballast it floats at ' + trim(st.draft, 2) + ' m draft.') + ' Buoyancy ' + f3(st.buoy / 1e6) + ' MN.';
+    $('w3Line').textContent = txt;
+    var a = FEM3.airy({ H: W.H, T: W.T, h: W.h, dir: W.dir, phase: W.phase }), zw = st.err ? GEO.zk + W.draft : st.zwl, sb = GEO.zs - (M.secs[3] && M.secs[3].D ? M.secs[3].D : 0.91) / 2;
+    $('w3Wave').textContent = 'Wavelength ' + f3(a.L) + ' m, steepness H/L 1/' + Math.round(a.L / W.H) + '.' + (W.H / a.L > 1 / 7 ? ' A wave this steep would break; linear wave theory does not hold for it.' : '') + (sb > zw ? ' At this draft the struts are above the still waterline, so they get no wave force.' : '');
+  }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
-  function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true; if (paused) { paused = false; draw(); } }
+  function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true; $('water3').hidden = true; if (paused) { paused = false; draw(); } }
   function sig3(v) { return String(+v.toPrecision(3)); }
   function massLine() {
     var m = FEM3.steelMass(M) / 1000;
@@ -805,6 +888,7 @@
       h += '<p>The float motion is taken out of the picture: as a whole the floater tilts ' + f3(tilt) + '°, and the tower base moves ' + metres(Math.hypot(mv[0], mv[1])) + ' sideways and ' + (Math.abs(mv[2]) < 1e-3 ? 'stays at its height' : metres(mv[2]) + (mv[2] < 0 ? ' down' : ' up')) + ' on these supports. Switch off Bending only to see it.</p>';
       if (hasWater()) h += '<p>Take the tilt as rough. The water springs give only the part of the stability that comes from the waterline area. On a real floater the weight sits above the centre of buoyancy, which lowers the stability, the leaning tower adds load, and the mooring holds back a little. So the real tilt is likely larger. The bending of the hull does not depend on this.</p>';
     }
+    if (ui.wat) h += waterDetails(r);
     h += '<h3>Members</h3><table><tr><th>Member</th><th>Axial MN</th><th>Bending MN·m</th><th>Stress ' + S.unitS + '</th></tr>';
     M.members.forEach(function (m) { var q = by[m.id]; h += '<tr><td>' + m.name + '</td><td>' + z3(q.N / 1e6) + '</td><td>' + z3(q.M / 1e6) + '</td><td>' + zR(q.sig, 's') + '</td></tr>'; });
     h += '</table><p>Axial: plus is tension. Bending is the largest moment along the member. Stress is the nominal beam stress from axial force and bending with the wall and stiffeners in the model settings; it leaves out local plate bending and joint hot spots.' + (S.opts.strut === 'bar' ? ' A strut that is a bar bends only under a load across it, such as its own weight, like a beam on two pins.' : '') + '</p>';
@@ -817,7 +901,8 @@
     h += '<h3>Support reactions</h3><table><tr><th>Support</th><th>X MN</th><th>Y MN</th><th>Z MN</th></tr>';
     function who(q) { return M.nodes[q.n].name + '<br><span style="color:var(--muted);font-size:12.5px">' + S.supports.filter(function (x) { return keyIx[x.key] === q.n; }).map(function (x) { return SUP[x.type].name; }).join(' + ') + '</span>'; }
     r.reactions.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + z3(q.r[0] / 1e6) + '</td><td>' + z3(q.r[1] / 1e6) + '</td><td>' + z3(q.r[2] / 1e6) + '</td></tr>'; });
-    h += '<tr><th>Sum of reactions</th><th>' + z3(r.sums.r[0] / 1e6) + '</th><th>' + z3(r.sums.r[1] / 1e6) + '</th><th>' + z3(r.sums.r[2] / 1e6) + '</th></tr>';
+    if (r.relief) h += '<tr><td colspan="4">No supports: the floater is free, and inertia relief balances the loads.</td></tr>';
+    h += '<tr><th>' + (r.relief ? 'Inertia forces' : 'Sum of reactions') + '</th><th>' + z3(r.sums.r[0] / 1e6) + '</th><th>' + z3(r.sums.r[1] / 1e6) + '</th><th>' + z3(r.sums.r[2] / 1e6) + '</th></tr>';
     h += '<tr><th>Sum of loads</th><th>' + z3(r.sums.f[0] / 1e6) + '</th><th>' + z3(r.sums.f[1] / 1e6) + '</th><th>' + z3(r.sums.f[2] / 1e6) + '</th></tr></table>';
     var mom = r.reactions.filter(function (q) { return Math.hypot(q.r[3], q.r[4], q.r[5]) > 1e3; });
     if (mom.length) {
@@ -829,6 +914,17 @@
     h += LIMITS;
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Results';
   }
+  function waterDetails(r) {
+    var w = ui.wat, W = S.water, g = 9.81, h = '<h3>In the water</h3>', p = w.parts;
+    function row(name, f) { return '<tr><td>' + name + '</td><td>' + z3(f[0] / 1e6) + '</td><td>' + z3(f[1] / 1e6) + '</td><td>' + z3(f[2] / 1e6) + '</td></tr>'; }
+    h += '<p>Draft ' + trim(w.draft, 2) + ' m (waterline at z = ' + trim(w.zwl, 2) + ' m), water density ' + grp(W.rho) + ' kg/m&sup3;. Steel ' + grp(w.steel / 1000) + ' t, topside ' + grp(w.top / 1000) + ' t on the centre column, ballast ' + grp(w.ballast / 1000) + ' t spread along the pontoons' + (W.how === 'draft' ? ', worked out so the weight equals the buoyancy at this draft' : '') + '. Buoyancy ' + f3(w.buoy / 1e6) + ' MN = ρ g × ' + grp(w.buoy / (W.rho * g)) + ' m&sup3; under water.</p>';
+    if (W.wave) { var a = w.wave; h += '<p>Wave: height ' + trim(a.H, 2) + ' m, period ' + trim(a.T, 2) + ' s, water depth ' + trim(a.h, 1) + ' m, heading ' + trim(a.dir, 1) + '°, phase ' + trim(a.phase, 1) + '° at the centre. Wavelength ' + f3(a.L) + ' m (k = ' + a.k.toPrecision(4) + ' 1/m, from ω&sup2; = g k tanh k h). Struts: CD ' + trim(W.CD, 2) + ', CM ' + trim(W.CM, 2) + '.</p>'; }
+    var wt = [0, 0, -(w.steel + w.top + w.ballast) * g], tot = [0, 1, 2].map(function (i) { return p.still.F[i] + p.wave.F[i] + p.morison.F[i] + wt[i]; });
+    h += '<table><tr><th>Load</th><th>X MN</th><th>Y MN</th><th>Z MN</th></tr>' + row('Still-water pressure', p.still.F) + (W.wave ? row('Wave pressure on the hull', p.wave.F) + row('Morison on the struts', p.morison.F) : '') + row('Weight: steel, topside, ballast', wt) + '<tr><th>Out of balance</th><th>' + z3(tot[0] / 1e6) + '</th><th>' + z3(tot[1] / 1e6) + '</th><th>' + z3(tot[2] / 1e6) + '</th></tr></table>';
+    if (r.relief) { var ac = r.relief.a; h += '<p>Nothing holds the floater, so this out-of-balance load speeds it up: ' + AX.map(function (x, i) { return x + ' ' + f3(ac[i]); }).join(', ') + ' m/s&sup2; and turning ' + AX.map(function (x, i) { return x + ' ' + f3(ac[3 + i]); }).join(', ') + ' rad/s&sup2; about its centre of mass (mass ' + grp(r.relief.mass / 1000) + ' t). That acceleration times the mass of each part is added back as a load, so the whole is in balance, and the movements are measured from where the floater is on average.</p>'; }
+    else h += '<p>The supports take the out-of-balance load.</p>';
+    return h;
+  }
   function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures
   function modeDetails() {
     var h = '<p>Vibration modes of the hull structure alone, free in the air. Tap a row to watch that mode.</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
@@ -839,7 +935,7 @@
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Vibration modes';
   }
   var LIMITS = '<h3>What this model can and cannot show</h3><p>It shows how the hull works as a frame: which members carry a load, how the forces split between pontoons and struts, how much the whole hull bends, and what changes when you alter a wall thickness or leave the struts out.</p>' +
-    '<p>Stiffeners count only as extra area spread round the wall, and bulkheads only as mass spread along their member. It cannot show plate stresses, what stiffeners and bulkheads do locally, stress peaks at the joints, buckling of plates or shells, fatigue, wave and water pressure loads, ballast, or motions in waves. The tilt on water springs is rough and is not the real floating stability. For those you need a shell model and a hydrodynamic analysis.</p>';
+    '<p>Stiffeners count only as extra area spread round the wall, and bulkheads only as mass spread along their member. It cannot show plate stresses, what stiffeners and bulkheads do locally, stress peaks at the joints, buckling of plates or shells, fatigue, or motions in waves. Water pressure and waves come in as a snapshot: the hull is held at its draft, the wave pressure ignores how the hull changes the wave, the columns and pontoons get no drag, and an unsupported floater is balanced by inertia relief. The tilt on water springs is rough and is not the real floating stability. For more you need a shell model and a hydrodynamic analysis.</p>';
 
   /* ---------- page ---------- */
   var ICON = {
@@ -870,9 +966,12 @@
       '<div class="cpos"><button id="b3ClipDn" class="cstep" aria-label="Move the plane back 0.25 m">&#8722;</button><input id="clip3Pos" type="range" aria-label="Where the section plane sits"><button id="b3ClipUp" class="cstep" aria-label="Move the plane on 0.25 m">+</button></div>' +
       '<span class="hint" id="h3Clip" hidden>The hull is empty inside. Add stiffeners and bulkheads in Cases and values.</span></div>' +
       '<div id="o3Support" class="orow" hidden><button class="chip" data-s3="pin">Fixed (pin)</button><button class="chip" data-s3="clamp">Clamp</button><button class="chip" data-s3="roller">Roller</button><button class="chip" data-s3="hold">Sideways hold</button><button class="chip" data-s3="water">Water spring</button></div>' +
-      '<div id="o3Load" class="orow" hidden><div class="seg"><button data-k3="F">Force</button><button data-k3="M">Moment</button><button data-k3="q">Line</button></div>' +
-      '<label class="val"><input id="load3Val" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="load3Unit">MN</span></label>' +
-      '<div class="dirs">' + dirs + '</div><button id="t3Grav" class="chip">Own weight</button><span class="hint" id="h3Load"></span></div>' +
+      '<div id="o3Load" class="orow" hidden><div class="seg"><button data-k3="F">Force</button><button data-k3="M">Moment</button><button data-k3="q">Line</button><button data-k3="w">Water</button></div>' +
+      '<label class="val" id="l3Val"><input id="load3Val" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="load3Unit">MN</span></label>' +
+      '<div class="dirs" id="dirs3">' + dirs + '<button class="chip" id="t3Vec" aria-label="Along a direction vector of your own">Vector</button></div>' +
+      '<button id="t3Water" class="chip">In water</button><button id="b3Water" class="chip">Water settings</button>' +
+      '<button id="t3Grav" class="chip">Own weight</button><span class="hint" id="h3Load"></span></div>' +
+      '<div id="vec3" class="crow" hidden><span class="hint">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="v3' + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="v3Comp"></span></div>' +
       '<div id="o3Erase" class="orow" hidden><span class="hint">Tap a support or a load to remove it.</span><button id="b3ClearAll" class="chip">Remove all</button></div>' +
       '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="rg3RangeBtn" class="chip" hidden>Range</button><button id="b3Details" class="chip">Details</button></div>' + FEMRange.rowHtml('rg3') +
@@ -885,8 +984,8 @@
     add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>3D floater</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
       '<h3>Examples</h3><div class="btnrow" id="ex3List">' + ex2Html() + '<button class="btn cur" aria-current="true" data-x3>3D floater</button></div>' +
-      '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
-      '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case.</p>' +
+      '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
+      '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
       '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<label class="field" id="f3Strut"><span class="name3">Struts work as</span><select id="sel3Strut"><option value="beam">Beams</option><option value="bar">Bars</option><option value="off">Left out</option></select></label>' +
@@ -919,6 +1018,27 @@
       '<li>Tower and turbine weigh 22.1 MN' + P + ' (1,263 t and 991 t). Add it as a force along &minus;Z on the top of the centre column if you want it.</li></ul>' +
       '<h3>What the model assumes</h3><p>Each member is one line of beam elements with bending, shear, axial and twisting stiffness (Timoshenko beams), small movements, elastic material. Members join rigidly. Inside a column the pontoon and strut ends are tied to the column axis by rigid links, which you can switch off. Struts set to Bars have pinned ends and carry force along their length only. Lengths in metres, forces in MN, line loads in kN/m, movements in mm. Z points up, X from column 1 towards the centre.</p>' +
       LIMITS + '</div>' +
+      '<div id="water3" class="sheet" hidden><div class="head"><h2>Water and waves</h2><button class="btn" data-x3>Done</button></div>' +
+      '<p>The water pushes on the wetted hull: the still-water pressure ρ g (waterline − z), and with a wave on, the wave pressure on the hull and Morison forces on the struts. The weight of the steel, the topside on the centre column and the ballast in the pontoons are loads too, so the floater is in balance in still water.</p>' +
+      '<label class="switch"><span>Floater in the water</span><input id="sw3Water" type="checkbox"></label>' +
+      '<div class="seg g3" role="group" aria-label="How the floater sits in the water"><button data-wh3="draft">Set the draft</button><button data-wh3="ballast">Set the ballast</button></div>' +
+      '<label class="field" id="f3Draft"><span class="name3">Draft, keel to waterline</span><input id="in3Draft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
+      '<label class="field" id="f3Ballast"><span class="name3">Ballast in the pontoons</span><input id="in3Ballast" type="number" inputmode="decimal" step="any"><span class="u">t</span></label>' +
+      '<label class="field"><span class="name3">Topside mass on the centre column</span><input id="in3Top" type="number" inputmode="decimal" step="any"><span class="u">t</span></label>' +
+      '<label class="field"><span class="name3">Water density</span><input id="in3WRho" type="number" inputmode="decimal" step="any"><span class="u">kg/m&sup3;</span></label>' +
+      '<p id="w3Line"></p>' +
+      '<h3>Wave</h3><label class="switch"><span>A regular wave</span><input id="sw3Wave" type="checkbox"></label>' +
+      '<label class="field"><span class="name3">Wave height, trough to crest</span><input id="in3H" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
+      '<label class="field"><span class="name3">Period</span><input id="in3T2" type="number" inputmode="decimal" step="any"><span class="u">s</span></label>' +
+      '<label class="field"><span class="name3">Water depth</span><input id="in3Depth" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
+      '<label class="field"><span class="name3">Heading, from +X towards +Y</span><input id="in3Dir" type="number" inputmode="decimal" step="any"><span class="u">&deg;</span></label>' +
+      '<label class="field"><span class="name3">Phase at the centre (0 crest, 180 trough)</span><input id="in3Phase" type="number" inputmode="decimal" step="any"><span class="u">&deg;</span></label>' +
+      '<label class="field"><span class="name3">Drag coefficient CD on the struts</span><input id="in3CD" type="number" inputmode="decimal" step="any"><span class="u"></span></label>' +
+      '<label class="field"><span class="name3">Inertia coefficient CM on the struts</span><input id="in3CM" type="number" inputmode="decimal" step="any"><span class="u"></span></label>' +
+      '<p id="w3Wave"></p>' +
+      '<h3>How it is worked out</h3><p>The draft sets the waterline. With Set the draft, the ballast is what makes the weight equal the buoyancy; with Set the ballast, the waterline is found so that they are equal. The wave is a linear (Airy) wave with ω&sup2; = g k tanh(k h). On the columns and pontoons its pressure is ρ g a cosh(k(z + h)) / cosh(k h) cos θ, added over the wetted surface up to the still waterline. On the struts the force per metre is ρ CM A u&#775; + &frac12; ρ CD D |u| u across the strut, from the water speed u and acceleration u&#775; there. It is a snapshot at one moment of the wave, with the loads held still.</p>' +
+      '<p>With no supports, nothing holds the floater, so the loads that do not balance speed up the whole floater, and that acceleration times the mass of each part is added back as a load (inertia relief). Details lists that acceleration. With supports, they take the out-of-balance part instead.</p>' +
+      '<p>It leaves out how the hull changes the wave (diffraction and radiation), drag on the columns and pontoons, the wave above the still waterline, the mooring, and the motions of the floater in waves. Take the wave loads as a first look, not a design load.</p></div>' +
       '<div id="details3" class="sheet" hidden><div class="head"><h2 id="det3Title">Results</h2><button class="btn" data-x3>Done</button></div><div id="det3Body"></div></div>');
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) add(exRow, '<button class="btn" id="b3Ex">3D floater</button>');
@@ -930,7 +1050,7 @@
     btn._txt = btn.textContent; btn.textContent = txt;
     btn._arm = setTimeout(function () { btn._arm = 0; btn.textContent = btn._txt; }, 3500); return false;
   }
-  function setupKey(q) { return JSON.stringify([q.supports.map(function (x) { return x.key + '|' + x.type; }).sort(), q.loads.map(function (x) { return [x.key, x.kind, x.axis, x.val].join('|'); }).sort(), q.dloads.map(function (x) { return [x.member, x.axis, x.val].join('|'); }).sort(), !!q.gravity]); }
+  function setupKey(q) { return JSON.stringify([q.supports.map(function (x) { return x.key + '|' + x.type; }).sort(), q.loads.map(function (x) { return [x.key, x.kind, x.axis, x.val, x.d || ''].join('|'); }).sort(), q.dloads.map(function (x) { return [x.member, x.axis, x.val, x.d || ''].join('|'); }).sort(), !!q.gravity, !!(q.water && q.water.on), !!(q.water && q.water.on && q.water.wave)]); }
   function custom() { var cur = setupKey(S); return !Object.keys(CASES).some(function (id) { var t = { supports: [], loads: [], dloads: [], gravity: false }; setCase(t, id); return setupKey(t) === cur; }); }
   /* a value of the model changed: rebuild it, say what went with it, and solve again if a result was on screen */
   function rebuilt() {
@@ -965,15 +1085,36 @@
     $('t3Mesh').addEventListener('click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
     each('[data-s3]', function (b) { b.addEventListener('click', function () { ui.sup = b.getAttribute('data-s3'); sync(); }); });
     each('[data-k3]', function (b) { b.addEventListener('click', function () { blurLoad(); ui.kind = b.getAttribute('data-k3'); sync(); draw(); }); });
-    each('[data-d3]', function (b) { b.addEventListener('click', function () { var d = b.getAttribute('data-d3'); ui.axis = +d.charAt(0); ui.sign = d.charAt(1) === '-' ? -1 : 1; sync(); }); });
+    each('[data-d3]', function (b) { b.addEventListener('click', function () { var d = b.getAttribute('data-d3'); ui.axis = +d.charAt(0); ui.sign = d.charAt(1) === '-' ? -1 : 1; ui.useVec = false; sync(); }); });
+    $('t3Vec').addEventListener('click', function () { ui.useVec = !ui.useVec; sync(); if (ui.useVec) toast('Type the direction as x, y, z. The load acts along it with the value you entered.'); });
+    [0, 1, 2].forEach(function (i) { var vi = $('v3' + i); vi.addEventListener('input', function () { var v = parseFloat(vi.value); ui.vec[i] = isFinite(v) && Math.abs(v) <= 1e6 ? v : 0; vecLine(); }); vi.addEventListener('keydown', function (e) { if (e.key === 'Enter') vi.blur(); }); });
+    $('t3Water').addEventListener('click', function () { S.water.on = !S.water.on; toast(S.water.on ? waterTag() + '.' + (S.supports.length ? ' The supports take what does not balance.' : ' Nothing holds it, so inertia relief balances it.') : 'The water is taken away.'); changed(); });
+    $('b3Water').addEventListener('click', function () { syncWater(); openSheet('water3'); });
+    $('sw3Water').addEventListener('change', function () { S.water.on = this.checked; changed(); syncWater(); });
+    $('sw3Wave').addEventListener('change', function () { S.water.wave = this.checked; changed(); syncWater(); });
+    each('[data-wh3]', function (b) { b.addEventListener('click', function () {
+      var W = S.water, h = b.getAttribute('data-wh3'); if (h === W.how) return;
+      var st = waterState(); if (!st.err) { if (h === 'ballast') W.ballast = Math.round(st.ballast / 1000); else W.draft = +st.draft.toFixed(2); }   // start from where it floats now
+      W.how = h; changed(); syncWater();
+    }); });
+    [['in3Draft', 'draft', 'The draft'], ['in3Ballast', 'ballast', 'The ballast'], ['in3Top', 'top', 'The topside mass'], ['in3WRho', 'rho', 'The water density'], ['in3H', 'H', 'The wave height'], ['in3T2', 'T', 'The period'], ['in3Depth', 'h', 'The water depth'], ['in3Dir', 'dir', 'The heading'], ['in3Phase', 'phase', 'The phase'], ['in3CD', 'CD', 'CD'], ['in3CM', 'CM', 'CM']].forEach(function (q) {
+      var el = $(q[0]);
+      el.addEventListener('change', function () {
+        var v = parseFloat(el.value), lim = WLIM[q[1]];
+        if (!isFinite(v) || v < lim[0] || v > lim[1]) { toast(q[2] + ' goes from ' + trim(lim[0], 2) + ' to ' + grp(lim[1]) + '.', 'warn'); syncWater(); return; }
+        if (q[1] === 'h' && v < GEO.zk * -1) { toast('The water must be deeper than the 20 m keel.', 'warn'); syncWater(); return; }
+        S.water[q[1]] = v; changed(); syncWater();
+      });
+      el.addEventListener('keydown', function (e) { if (e.key === 'Enter') el.blur(); });
+    });
     var inp = $('load3Val');
     inp.addEventListener('input', function () { var v = parseFloat(inp.value); ui.val[ui.kind] = isFinite(v) && v > 0 && v <= 1e6 ? v : 0; });
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') inp.blur(); });
-    $('t3Grav').addEventListener('click', function () { S.gravity = !S.gravity; toast(S.gravity ? 'The weight of the steel is now a load.' : 'The weight of the steel is left out.'); changed(); });
+    $('t3Grav').addEventListener('click', function () { if (S.water.on) { toast('In the water the weight of the steel, topside and ballast is always a load.'); return; } S.gravity = !S.gravity; toast(S.gravity ? 'The weight of the steel is now a load.' : 'The weight of the steel is left out.'); changed(); });
     $('b3ClearAll').addEventListener('click', function () {
-      if (!(S.supports.length + S.loads.length + S.dloads.length) && !S.gravity) { toast('There is nothing to remove.'); return; }
+      if (!(S.supports.length + S.loads.length + S.dloads.length) && !S.gravity && !S.water.on) { toast('There is nothing to remove.'); return; }
       if (!again(this, 'Tap again to remove all')) return;
-      S.supports = []; S.loads = []; S.dloads = []; S.gravity = false; toast('All supports and loads removed.'); changed();
+      S.supports = []; S.loads = []; S.dloads = []; S.gravity = false; S.water.on = false; toast('All supports and loads removed.'); changed();
     });
     $('b3ScaleDown').addEventListener('click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
     $('b3ScaleUp').addEventListener('click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });

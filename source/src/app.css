@@ -40,6 +40,8 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 .val{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted)}
 .val input,.field input,.field select{height:40px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font-size:16px;padding:0 8px;-webkit-user-select:text;user-select:text}
 .val input{width:76px;text-align:right}
+.val.vec input{width:64px}
+#pick2[hidden],#vec2[hidden]{display:none}
 .dirs{display:flex;gap:6px;flex-wrap:wrap}
 .dirs .chip{min-width:44px;padding:0 10px;font-size:17px}
 .resmax{font-weight:600;font-size:15px;flex:1 1 auto}

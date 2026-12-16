@@ -283,6 +283,15 @@ var FEM = (function () {
     var k;
     for (k = 0; k < model.supports.length; k++) attach(model.supports[k].x, model.supports[k].y);
     for (k = 0; k < model.ploads.length; k++) attach(model.ploads[k].x, model.ploads[k].y);
+    /* a load on one span of a member: cut the member where the span starts and ends */
+    var cums = {};
+    for (k = 0; k < (model.prims || []).length; k++) cums[model.prims[k].id] = primCum(model.prims[k]);
+    for (k = 0; k < (model.dloads || []).length; k++) {
+      var dl0 = model.dloads[k]; if (!(dl0.s0 >= 0) || !(dl0.s1 >= 0) || !cums[dl0.prim]) continue;
+      [dl0.s0, dl0.s1].forEach(function (sv) {
+        segs.forEach(function (sg) { if (sg.prim !== dl0.prim) return; var c0 = cums[sg.prim][sg.i], t0 = (sv - c0) / sg.L; if (t0 > 1e-9 && t0 < 1 - 1e-9) sg.splits.push(t0); });
+      });
+    }
 
     var nodes = [], cell = mt * 2, hash = new Map();
     function getNode(x, y) {
@@ -296,10 +305,10 @@ var FEM = (function () {
       return id;
     }
     var elems = [], seen = new Map();
-    function addElem(a, b, prim) {
+    function addElem(a, b, prim, sp) {
       var na = nodes[a], nb = nodes[b], L = hyp(nb.x - na.x, nb.y - na.y);
       var key = a < b ? a + '_' + b : b + '_' + a, dup = seen.has(key); seen.set(key, 1);
-      elems.push({ a: a, b: b, L: L, c: (nb.x - na.x) / L, s: (nb.y - na.y) / L, prim: prim, dup: dup, p: 0, q: 0 });
+      elems.push({ a: a, b: b, L: L, c: (nb.x - na.x) / L, s: (nb.y - na.y) / L, prim: prim, dup: dup, p: 0, q: 0, sp: sp });
     }
     for (var si = 0; si < segs.length; si++) {
       var s = segs[si], ts = s.splits.slice().sort(function (x, y) { return x - y; }), u = [0], e = mt / s.L;
@@ -311,12 +320,12 @@ var FEM = (function () {
         var t0 = u[k], t1 = u[k + 1], len = (t1 - t0) * s.L;
         var nsub = isFinite(hmax) && hmax > 0 ? Math.max(1, Math.ceil(len / hmax - 1e-6)) : 1;
         if (fine && straight && s.m <= 8) nsub = Math.max(nsub, len >= G.diag / 50 ? 4 : len >= G.diag / 200 ? 2 : 1);   // a short member still needs a few pieces to bend in its own modes
-        var prev = getNode(s.a[0] + (s.b[0] - s.a[0]) * t0, s.a[1] + (s.b[1] - s.a[1]) * t0);
+        var prev = getNode(s.a[0] + (s.b[0] - s.a[0]) * t0, s.a[1] + (s.b[1] - s.a[1]) * t0), tp = t0, cb = cums[s.prim] ? cums[s.prim][s.i] : 0;
         for (var q = 1; q <= nsub; q++) {
           var t = q === nsub ? t1 : t0 + (t1 - t0) * q / nsub;
           var nd = getNode(s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t);
-          if (nd !== prev) addElem(prev, nd, s.prim);
-          prev = nd;
+          if (nd !== prev) addElem(prev, nd, s.prim, cb + (tp + t) / 2 * s.L);   // sp: where the middle of the element sits along its member
+          prev = nd; tp = t;
         }
       }
     }
@@ -327,6 +336,26 @@ var FEM = (function () {
     }
     return { nodes: nodes, elems: elems, tol: tol, diag: G.diag, find: find };
   }
+
+  /* Length along a member up to each of its points: cum[j] is the distance from the first point to point j. */
+  function primCum(pr) {
+    var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, c = [0];
+    for (var j = 0; j < m; j++) c.push(c[j] + dist(P[j], P[(j + 1) % n]));
+    return c;
+  }
+  /* Where a point sits along a member, as a length from its first point, or -1 if it is not on it. */
+  function primPos(pr, x, y, tol) {
+    var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, c = primCum(pr), best = -1, bd = tol;
+    for (var j = 0; j < m; j++) {
+      var a = P[j], b = P[(j + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+      var t = L2 > 0 ? ((x - a[0]) * dx + (y - a[1]) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      var d = hyp(x - a[0] - t * dx, y - a[1] - t * dy);
+      if (d <= bd) { bd = d; best = c[j] + t * Math.sqrt(L2); }
+    }
+    return best;
+  }
+  /* A span is the part of a member between two of its joints; s0 > s1 means it runs on past the start of a closed member. */
+  function inSpan(sp, s0, s1) { return s0 <= s1 ? sp > s0 && sp < s1 : sp > s0 || sp < s1; }
 
   /* Reverse Cuthill-McKee node order, to keep the stiffness matrix narrow. */
   function rcmOrder(N, elems) {
@@ -645,11 +674,13 @@ var FEM = (function () {
     for (i = 0; i < model.dloads.length; i++) {
       var dl = model.dloads[i], pr = byId[dl.prim];
       if (!pr || !dl.w) continue;
-      var w = dl.w * 1e3, orient = 1, wx = 0, wy = 0;
+      var w = dl.w * 1e3, orient = 1, wx = 0, wy = 0, span = dl.s0 >= 0 && dl.s1 >= 0;
       if (dl.dir === 'normal') { if (pr.closed) orient = signedArea(pr.pts) > 0 ? -1 : 1; }
+      else if (dl.dir === 'vec') { var dln = dl.d ? hyp(dl.d[0], dl.d[1]) : 0; if (!(dln > 0)) continue; wx = w * dl.d[0] / dln; wy = w * dl.d[1] / dln; }
       else if (dl.dir === 'down') wy = -w; else if (dl.dir === 'up') wy = w; else if (dl.dir === 'right') wx = w; else if (dl.dir === 'left') wx = -w;
       for (j = 0; j < elems.length; j++) {
         el = elems[j]; if (el.prim !== dl.prim) continue;
+        if (span && !inSpan(el.sp, dl.s0, dl.s1)) continue;
         if (dl.dir === 'normal') el.q += w * orient;
         else { el.p += wx * el.c + wy * el.s; el.q += -wx * el.s + wy * el.c; }
         any = true;
@@ -904,7 +935,7 @@ var FEM = (function () {
 
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, primCum: primCum, primPos: primPos, inSpan: inSpan, elemK: elemK, elemM: elemM, solve: solve, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;

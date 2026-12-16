@@ -84,7 +84,7 @@ var FEMRange = (function () {
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
   var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
-  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down',
+  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', pick: 'member', vec: [1, 1],
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
     modes: null, mi: 0, mAmp: 1, play: true, phase: 0 };                           // vibration modes: results, which one, drawn size, moving or held
   var undo = [], redo = [], ver = 0, cache = { ver: -1, keys: [], J: [] };
@@ -389,29 +389,59 @@ var FEMRange = (function () {
     commit(function () { if (ex) ex.type = ui.sup; else S.supports.push({ id: S.nextId++, x: p[0], y: p[1], type: ui.sup }); });
     toast(SUPN[ui.sup] + (ex ? ' replaced the support here.' : ' added.'), 'Undo', doUndo);
   }
+  /* a direction of your own: (x, y), used as given and scaled to the value */
+  function vecOk(d) { return Array.isArray(d) && d.length === 2 && isFinite(d[0]) && isFinite(d[1]) && hyp(d[0], d[1]) > 1e-12; }
+  function vtxt(d) { return '(' + trim(d[0], 3) + ', ' + trim(d[1], 3) + ')'; }
+  function parts(v, d) { var n = hyp(d[0], d[1]); return [v * d[0] / n, v * d[1] / n]; }
+  function partsText(v, d, u) { var f = parts(v, d); return 'x ' + trim(f[0], 3) + ', y ' + trim(f[1], 3) + ' ' + u; }
   function tapPoint(w) {
     var p = pickPoint(w), v = ui.pVal, d = ui.pDir;
     if (!p) { toast('Tap a point on the structure to place the load.'); return; }
     if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
-    var ex = S.ploads.filter(function (l) { return samePt(l, p[0], p[1]); })[0];
+    if (d === 'vec' && !vecOk(ui.vec)) { toast('The direction vector is zero. Give it at least one value that is not 0.'); return; }
+    var ex = S.ploads.filter(function (l) { return samePt(l, p[0], p[1]); })[0], dv = ui.vec.slice();
     commit(function () {
       var l = ex; if (!l) { l = { id: S.nextId++, x: p[0], y: p[1], fx: 0, fy: 0, m: 0 }; S.ploads.push(l); }
+      if (d === 'vec') { var f = parts(v, dv); l.fx = f[0]; l.fy = f[1]; l.d = dv; return; }
+      if (d !== 'cw' && d !== 'ccw') delete l.d;
       if (d === 'down') l.fy = -v; else if (d === 'up') l.fy = v; else if (d === 'right') l.fx = v; else if (d === 'left') l.fx = -v; else if (d === 'ccw') l.m = v; else l.m = -v;
     });
-    toast((d === 'cw' || d === 'ccw' ? 'Moment of ' + trim(v, 3) + ' kN·m' : 'Point load of ' + trim(v, 3) + ' kN') + ' added.', 'Undo', doUndo);
+    toast(d === 'vec' ? 'Point load of ' + trim(v, 3) + ' kN along ' + vtxt(dv) + ' added: ' + partsText(v, dv, 'kN') + '.' : (d === 'cw' || d === 'ccw' ? 'Moment of ' + trim(v, 3) + ' kN·m' : 'Point load of ' + trim(v, 3) + ' kN') + ' added.', 'Undo', doUndo);
   }
+  /* The span of a member round a point on it: from the joint before to the joint after. Joints are the member's ends and corners, where it meets another member, and supports and point loads on it. */
+  function spanAt(pr, p) {
+    var b0 = bounds(), tol = 1e-6 * Math.max(1, b0 ? b0.diag : 1), L = primLen(pr), pos = FEM.primPos(pr, p[0], p[1], 1e-3 * Math.max(1, L)), cuts = [], n = pr.pts.length;
+    if (pos < 0) return null;
+    function on(q) { var s = FEM.primPos(pr, q[0], q[1], tol * 10); if (s >= 0) cuts.push(pr.closed && s >= L - tol ? 0 : s); }
+    if (!pr.closed) { cuts.push(0, L); }
+    if (pr.kind === 'line' || (pr.kind === 'free' && n <= 8)) { var c = FEM.primCum(pr); c.forEach(function (v) { if (!pr.closed || v < L - tol) cuts.push(v); }); }
+    topo().J.forEach(on); S.supports.forEach(function (q) { on([q.x, q.y]); }); S.ploads.forEach(function (q) { on([q.x, q.y]); });
+    cuts.sort(function (a, b) { return a - b; });
+    var u = []; cuts.forEach(function (v) { if (!u.length || v - u[u.length - 1] > tol) u.push(v); });
+    if (pr.closed) { if (u.length < 2) return null; for (var i = 0; i < u.length; i++) { var a = u[i], b = u[(i + 1) % u.length]; if (FEM.inSpan(pos, a, b) || pos === a) return { s0: a, s1: b }; } return null; }
+    for (var k = 0; k < u.length - 1; k++) if (pos >= u[k] - tol && pos <= u[k + 1] + tol) return u[k] < tol && u[k + 1] > L - tol ? null : { s0: u[k], s1: u[k + 1] };
+    return null;
+  }
+  function sameSpan(q, sp) { return sp ? q.s0 !== undefined && Math.abs(q.s0 - sp.s0) < 1e-9 && Math.abs(q.s1 - sp.s1) < 1e-9 : q.s0 === undefined; }
   function tapSurface(w) {
     var g = nearestGeom(w, 22 / view.s, true), v = ui.qVal, d = ui.qDir;
     if (!g) { toast('Tap a line, arc or circle to load it along its length.'); return; }
     if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
-    var ex = S.dloads.filter(function (q) { return q.prim === g.prim.id; })[0];
-    if (ex && ex.dir === d && Math.abs(Math.abs(ex.w) - v) < 1e-12) {
-      if (d !== 'normal') { toast('This load is already on that member. Use Erase to remove it.'); return; }
+    if (d === 'vec' && !vecOk(ui.vec)) { toast('The direction vector is zero. Give it at least one value that is not 0.'); return; }
+    var sp = ui.pick === 'span' ? spanAt(g.prim, g.p) : null, dv = ui.vec.slice();
+    var ex = S.dloads.filter(function (q) { return q.prim === g.prim.id && sameSpan(q, sp); })[0];
+    if (ex && ex.dir === d && Math.abs(Math.abs(ex.w) - v) < 1e-12 && (d !== 'vec' || (ex.d && ex.d[0] === dv[0] && ex.d[1] === dv[1]))) {
+      if (d !== 'normal') { toast('This load is already on that ' + (sp ? 'span' : 'member') + '. Use Erase to remove it.'); return; }
       commit(function () { ex.w = -ex.w; });
       toast('Load flipped to the other side.', 'Undo', doUndo); return;
     }
-    commit(function () { if (ex) { ex.w = ex.dir === d && ex.w < 0 ? -v : v; ex.dir = d; } else S.dloads.push({ id: S.nextId++, prim: g.prim.id, w: v, dir: d }); });
-    toast('Surface load of ' + trim(v, 3) + ' kN/m added' + (d === 'normal' ? '. Tap the member again to flip its side.' : '.'), 'Undo', doUndo);
+    commit(function () {
+      var q = ex; if (!q) { q = { id: S.nextId++, prim: g.prim.id, w: v, dir: d }; if (sp) { q.s0 = sp.s0; q.s1 = sp.s1; } S.dloads.push(q); }
+      else { q.w = ex.dir === d && ex.w < 0 && d === 'normal' ? -v : v; q.dir = d; }
+      if (d === 'vec') q.d = dv; else delete q.d;
+    });
+    var where = sp ? ' on the span from ' + trim(sp.s0, 2) + ' to ' + trim(sp.s1, 2) + ' m along the member' : ui.pick === 'span' ? ' on the whole member (it has no joints along it)' : '';
+    toast('Surface load of ' + trim(v, 3) + ' kN/m' + (d === 'vec' ? ' along ' + vtxt(dv) + ' (' + partsText(v, dv, 'kN/m') + ')' : '') + ' added' + where + (d === 'normal' ? '. Tap again to flip its side.' : '.'), 'Undo', doUndo);
   }
   function tapErase(w) {
     var px = 1 / view.s, best = null;
@@ -423,9 +453,11 @@ var FEMRange = (function () {
     }
     var g = nearestGeom(w, 22 * px, true);
     if (!g) { toast('Nothing there. Tap right on a line, support or load.'); return; }
-    var has = S.dloads.some(function (d) { return d.prim === g.prim.id; });
+    var pos = FEM.primPos(g.prim, g.p[0], g.p[1], 1e-3 * Math.max(1, primLen(g.prim)));
+    function hit(d) { return d.prim === g.prim.id && (d.s0 === undefined || FEM.inSpan(pos, d.s0 - 1e-9, d.s1 + 1e-9)); }
+    var has = S.dloads.some(hit);
     if (has) {
-      commit(function () { S.dloads = S.dloads.filter(function (d) { return d.prim !== g.prim.id; }); });
+      commit(function () { S.dloads = S.dloads.filter(function (d) { return !hit(d); }); });
       toast('Surface load removed. Tap the member again to remove it too.', 'Undo', doUndo); return;
     }
     commit(function () { S.prims = S.prims.filter(function (p) { return p.id !== g.prim.id; }); cleanup(); });
@@ -568,8 +600,12 @@ var FEMRange = (function () {
     S.ploads.forEach(function (l) {
       var p = w2s([l.x, l.y]);
       ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineWidth = 2.5;
-      if (l.fy) arrow(p[0], p[1], 0, l.fy > 0 ? -1 : 1, 46, trim(Math.abs(l.fy), 3) + ' kN');
-      if (l.fx) arrow(p[0], p[1], l.fx > 0 ? 1 : -1, 0, 46, trim(Math.abs(l.fx), 3) + ' kN');
+      var fl = hyp(l.fx, l.fy);
+      if (l.d && fl > 0) arrow(p[0], p[1], l.fx / fl, -l.fy / fl, 46, trim(fl, 3) + ' kN');
+      else {
+        if (l.fy) arrow(p[0], p[1], 0, l.fy > 0 ? -1 : 1, 46, trim(Math.abs(l.fy), 3) + ' kN');
+        if (l.fx) arrow(p[0], p[1], l.fx > 0 ? 1 : -1, 0, 46, trim(Math.abs(l.fx), 3) + ' kN');
+      }
       if (l.m) {
         var ccw = l.m > 0, r = 17, a0 = ccw ? 0.25 * PI : -0.25 * PI, a1 = ccw ? -1.25 * PI : 1.25 * PI;
         ctx.beginPath(); ctx.arc(p[0], p[1], r, a0, a1, ccw); ctx.stroke();
@@ -585,21 +621,26 @@ var FEMRange = (function () {
     S.dloads.forEach(function (d) {
       var pr = S.prims.filter(function (p) { return p.id === d.prim; })[0];
       if (!pr) return;
-      var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, total = primLen(pr) * view.s, cnt = Math.max(2, Math.min(60, Math.round(total / 24)));
+      var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, plen = primLen(pr) * view.s, span = d.s0 !== undefined, off = span ? d.s0 * view.s : 0;
+      var total = span ? ((d.s1 >= d.s0 ? d.s1 - d.s0 : d.s1 + primLen(pr) - d.s0) * view.s) : plen, cnt = Math.max(2, Math.min(60, Math.round(total / 24))), whole = pr.closed && !span;
       var orient = pr.closed ? (FEM.signedArea(P) > 0 ? -1 : 1) : 1, sgn = d.w < 0 ? -1 : 1, H = 17, tails = [], dirs = [], j = 0, acc = 0, q;
+      var vl = d.dir === 'vec' && d.d ? hyp(d.d[0], d.d[1]) : 0;
       ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineWidth = 1.5;
       for (q = 0; q <= cnt; q++) {
-        if (pr.closed && q === cnt) break;
-        var target = total * q / cnt, a, b, sl;
+        if (whole && q === cnt) break;
+        var target = off + total * q / cnt, a, b, sl;
+        if (pr.closed && target > plen) { target -= plen; if (j >= m - 1 && acc > target) { j = 0; acc = 0; } }
+        if (target < acc) { j = 0; acc = 0; }
         while (true) { a = w2s(P[j % n]); b = w2s(P[(j + 1) % n]); sl = hyp(b[0] - a[0], b[1] - a[1]); if (acc + sl >= target - 1e-6 || j >= m - 1) break; acc += sl; j++; }
         var t = sl > 0 ? Math.min(1, Math.max(0, (target - acc) / sl)) : 0, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, dx, dy;
         if (d.dir === 'normal') { var wx = P[(j + 1) % n][0] - P[j % n][0], wy = P[(j + 1) % n][1] - P[j % n][1], wl = hyp(wx, wy) || 1; dx = -wy / wl * orient * sgn; dy = -(wx / wl) * orient * sgn; }
+        else if (vl > 0) { dx = d.d[0] / vl; dy = -d.d[1] / vl; }
         else { dx = d.dir === 'right' ? 1 : d.dir === 'left' ? -1 : 0; dy = d.dir === 'down' ? 1 : d.dir === 'up' ? -1 : 0; }
         arrow(x, y, dx, dy, H, null); tails.push([x - dx * H, y - dy * H]); dirs.push([dx, dy]);
       }
-      ctx.beginPath(); tails.forEach(function (p, i) { if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }); if (pr.closed) ctx.closePath(); ctx.stroke();
+      ctx.beginPath(); tails.forEach(function (p, i) { if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }); if (whole) ctx.closePath(); ctx.stroke();
       var txt = trim(Math.abs(d.w), 3) + ' kN/m';
-      if (pr.closed) { var cx = 0, cy = 0; P.forEach(function (p) { var s = w2s(p); cx += s[0] / n; cy += s[1] / n; }); label(txt, cx, cy + (pr.kind === 'circle' ? 17 : 0), pal.load); }
+      if (whole) { var cx = 0, cy = 0; P.forEach(function (p) { var s = w2s(p); cx += s[0] / n; cy += s[1] / n; }); label(txt, cx, cy + (pr.kind === 'circle' ? 17 : 0), pal.load); }
       else { var mi = Math.floor(tails.length / 2), mt = tails[mi]; label(txt, mt[0] - dirs[mi][0] * 12, mt[1] - dirs[mi][1] * 11, pal.load); }
     });
     ctx.globalAlpha = 1;
@@ -859,6 +900,12 @@ var FEMRange = (function () {
     $('loadUnit').textContent = ui.kind === 'surface' ? 'kN/m' : (dir === 'cw' || dir === 'ccw') ? 'kN·m' : 'kN';
     var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : ui.qVal;
     if (document.activeElement !== inp) inp.value = val > 0 ? String(val) : '';
+    $('pick2').hidden = ui.kind !== 'surface';
+    each('[data-pick]', function (b) { b.classList.toggle('on', b.getAttribute('data-pick') === ui.pick); });
+    $('vec2').hidden = !(ui.mode === 'load' && dir === 'vec');
+    if (document.activeElement !== $('v2x')) $('v2x').value = trim(ui.vec[0], 4);
+    if (document.activeElement !== $('v2y')) $('v2y').value = trim(ui.vec[1], 4);
+    vecLine();
     if (ui.result) { $('resMax').textContent = peakText(ui.result); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); $('resField').value = cfg.field; }
     if (ui.rg) ui.rg.sync();
     if (ui.modes) {
@@ -871,6 +918,10 @@ var FEMRange = (function () {
     $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho; $('inH').value = cfg.h;
     var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho && p[6] === cfg.h) pi = i; });
     $('preset').value = String(pi);
+  }
+  function vecLine() {
+    var v = ui.kind === 'point' ? ui.pVal : ui.qVal, u = ui.kind === 'point' ? 'kN' : 'kN/m';
+    $('v2Comp').textContent = !vecOk(ui.vec) ? 'Give the vector at least one value that is not 0.' : v > 0 ? '= ' + partsText(v, ui.vec, u) : 'Enter a value to see its x and y parts.';
   }
   function setMode(m) {
     if (m !== 'draw' && ui.pending) applyPending(ui.pending.guess);
@@ -1065,7 +1116,9 @@ var FEMRange = (function () {
     each('[data-sup]', function (b) { b.addEventListener('click', function () { ui.sup = b.getAttribute('data-sup'); syncAll(); toast('Tap a point on the structure to place it.'); }); });
     each('[data-kind]', function (b) { b.addEventListener('click', function () { ui.kind = b.getAttribute('data-kind'); if (document.activeElement === $('loadVal')) $('loadVal').blur(); syncAll(); toast(ui.kind === 'point' ? 'Tap a point on the structure.' : 'Tap a line, arc or circle to load it along its length.'); }); });
     each('[data-dir]', function (b) { b.addEventListener('click', function () { if (ui.kind === 'point') ui.pDir = b.getAttribute('data-dir'); else ui.qDir = b.getAttribute('data-dir'); syncAll(); }); });
-    $('loadVal').addEventListener('input', function () { var v = parseFloat(this.value); v = v > 0 ? v : 0; if (ui.kind === 'point') ui.pVal = v; else ui.qVal = v; });
+    $('loadVal').addEventListener('input', function () { var v = parseFloat(this.value); v = v > 0 ? v : 0; if (ui.kind === 'point') ui.pVal = v; else ui.qVal = v; vecLine(); });
+    each('[data-pick]', function (b) { b.addEventListener('click', function () { ui.pick = b.getAttribute('data-pick'); syncAll(); toast(ui.pick === 'span' ? 'Tap a member: the load goes on the span between the joints round that point.' : 'Tap a member: the load goes along all of it.'); }); });
+    ['v2x', 'v2y'].forEach(function (id, i) { var el = $(id); el.addEventListener('input', function () { var v = parseFloat(el.value); ui.vec[i] = isFinite(v) && Math.abs(v) <= 1e6 ? v : 0; vecLine(); }); el.addEventListener('keydown', function (e) { if (e.key === 'Enter') el.blur(); }); });
     $('loadVal').addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
     $('bScaleUp').addEventListener('click', function () { ui.scale = niceStep(ui.scale, true); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bScaleDown').addEventListener('click', function () { ui.scale = niceStep(ui.scale, false); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });

@@ -107,8 +107,9 @@ var FEMSX = (function (F) {
   function flexD(m) { return m.E * m.t * m.t * m.t / (12 * (1 - m.nu * m.nu)); }
   function sameSup(cfg, names, key) { for (var i = 0; i < names.length; i++) if ((cfg.sup[names[i]] || 'free') !== key) return false; return true; }
   /* true when the only loads are the ones listed, as region:kind pairs, and the weight is off (or on, when g is true) */
+  function placed(cfg) { return Array.isArray(cfg.pts) && cfg.pts.some(function (p) { return p.v > 0; }); }
   function onlyLoads(cfg, list, g) {
-    if (!!cfg.g !== !!g) return false;
+    if (!!cfg.g !== !!g || placed(cfg)) return false;
     var live = cfg.loads.filter(function (l) { return l.v !== 0; });
     if (live.length !== list.length) return false;
     return list.every(function (s) { return live.some(function (l) { return l.r + ':' + l.k === s; }); });
@@ -259,7 +260,7 @@ var FEMSX = (function (F) {
       text: 'Beam theory with shear in the two side walls, and thin-wall (Bredt) theory for twist. The shell model moves about 3 % more in bending because the wide plates do not carry stress evenly.',
       checks: function (cfg, res) {
         var out = [], m = cfg.mats[0], t = m.t, G = m.E / (2 * (1 + m.nu)), f = load(cfg, 'End plate', 'f'), q = load(cfg, 'Free end', 'q');
-        if ((cfg.sup['Built-in end'] || 'free') !== 'fix' || cfg.g) return out;
+        if ((cfg.sup['Built-in end'] || 'free') !== 'fix' || cfg.g || placed(cfg)) return out;
         var live = cfg.loads.filter(function (l) { return l.v !== 0; });
         if (live.length === 1 && live[0] === f && f.d[2] === -1) {
           var I = 2 * B * t * H * H / 4 + 2 * t * H * H * H / 12 + 2 * B * t * t * t / 12, P = f.v;
@@ -367,6 +368,73 @@ var FEMSX = (function (F) {
   function defaults(ex) {
     return { sup: Object.assign({}, ex.def.sup), loads: ex.def.loads.map(function (l) { var c = Object.assign({}, l); if (l.d) c.d = l.d.slice(); return c; }), g: ex.def.g, mats: ex.mats.map(function (m) { return Object.assign({}, m); }) };
   }
+  /* ---------- loads on single nodes, element edges and element faces ----------
+     A placed load: { t: 'n' node, 'e' element edge, 'f' element face, at: [x, y, z] (the node, the middle of the edge or of the face),
+     v: its size (N, N/m or Pa), d: 'n' along the normal of the face or [dx, dy, dz] (any length but zero), s: +1 or -1, the side a shell is pushed from }.
+     The edges and faces offered are those of the elements: every one on a shell, the outside skin on a solid. */
+  function pickList(ex) {
+    if (ex._pk) return ex._pk;
+    var model = ex.model, X = model.X, c = model.conn, shell = ex.kind === 'shell', faces = [], quads = [], seen = new Set(), edges = [], i, k;
+    if (shell) for (i = 0; i < c.length / 4; i++) { faces.push(i); quads.push([c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]); }
+    else (ex.skin || outside(model)).forEach(function (q) { faces.push(q); quads.push(F.FACE[q[1]].map(function (j) { return c[8 * q[0] + j]; })); });
+    var fmid = new Float64Array(3 * quads.length);
+    quads.forEach(function (n, j) {
+      for (k = 0; k < 4; k++) {
+        fmid[3 * j] += X[3 * n[k]] / 4; fmid[3 * j + 1] += X[3 * n[k] + 1] / 4; fmid[3 * j + 2] += X[3 * n[k] + 2] / 4;
+        var a = n[k], b = n[(k + 1) % 4], key = a < b ? a * 1e7 + b : b * 1e7 + a;
+        if (!seen.has(key)) { seen.add(key); edges.push(Math.min(a, b), Math.max(a, b)); }
+      }
+    });
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (i = 0; i < X.length; i++) { lo[i % 3] = Math.min(lo[i % 3], X[i]); hi[i % 3] = Math.max(hi[i % 3], X[i]); }
+    ex._pk = { faces: faces, quads: quads, fmid: fmid, edges: edges, tol: 1e-6 * (Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1) };
+    return ex._pk;
+  }
+  function nearestNode(ex, at) { return nearest(ex.model, at[0], at[1], at[2]); }
+  /* The node, edge or face a placed load sits on, or null when there is none at that spot in this mesh.
+     node: { n }, edge: { a, b, len }, face: { f: index in the list, el: shell element or [element, face], q: its four nodes } */
+  function pickEnt(ex, p) {
+    var X = ex.model.X, L = pickList(ex), at = p.at, i, best = -1, bd = Infinity;
+    function d2(x, y, z) { return (x - at[0]) * (x - at[0]) + (y - at[1]) * (y - at[1]) + (z - at[2]) * (z - at[2]); }
+    if (p.t === 'n') { var n = nearestNode(ex, at); return n >= 0 && d2(X[3 * n], X[3 * n + 1], X[3 * n + 2]) <= L.tol * L.tol ? { n: n, key: 'n' + n } : null; }
+    if (p.t === 'e') {
+      var E = L.edges;
+      for (i = 0; i < E.length; i += 2) { var a = E[i], b = E[i + 1], q = d2((X[3 * a] + X[3 * b]) / 2, (X[3 * a + 1] + X[3 * b + 1]) / 2, (X[3 * a + 2] + X[3 * b + 2]) / 2); if (q < bd) { bd = q; best = i; } }
+      if (best < 0 || bd > L.tol * L.tol) return null;
+      var a1 = E[best], b1 = E[best + 1];
+      return { a: a1, b: b1, len: Math.hypot(X[3 * a1] - X[3 * b1], X[3 * a1 + 1] - X[3 * b1 + 1], X[3 * a1 + 2] - X[3 * b1 + 2]), key: 'e' + a1 + '_' + b1 };
+    }
+    if (p.t === 'f') {
+      var M = L.fmid;
+      for (i = 0; i < L.quads.length; i++) { var r = d2(M[3 * i], M[3 * i + 1], M[3 * i + 2]); if (r < bd) { bd = r; best = i; } }
+      if (best < 0 || bd > L.tol * L.tol) return null;
+      return { f: best, el: L.faces[best], q: L.quads[best], key: 'f' + best };
+    }
+    return null;
+  }
+  /* The unit direction a placed load pushes in, at the entity it sits on. */
+  function pickDir(ex, p, ent) {
+    if (Array.isArray(p.d)) { var l = Math.hypot(p.d[0], p.d[1], p.d[2]); return [p.d[0] / l, p.d[1] / l, p.d[2] / l]; }
+    var X = ex.model.X;
+    if (ex.kind === 'shell') { var R = F.frame4(F.elemX(ex.model, ent.el, 4)).R, s = p.s === -1 ? -1 : 1; return [s * R[6], s * R[7], s * R[8]]; }
+    /* a solid: pressure pushes into it, against the outward normal of the face at its middle (the corners turn anticlockwise seen from outside) */
+    var P = ent.q.map(function (n) { return [X[3 * n], X[3 * n + 1], X[3 * n + 2]]; }), a = [0, 0, 0], b = [0, 0, 0], k;
+    for (k = 0; k < 3; k++) { a[k] = (P[1][k] + P[2][k] - P[0][k] - P[3][k]) / 4; b[k] = (P[2][k] + P[3][k] - P[0][k] - P[1][k]) / 4; }
+    var c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], cl = Math.hypot(c[0], c[1], c[2]) || 1;
+    return [-c[0] / cl, -c[1] / cl, -c[2] / cl];
+  }
+  /* Adds the nodal forces of a placed load to F (consistent forces: half of q·L to each end of an edge, the face integrated at 2x2 points). Returns the total force, or null. */
+  function pickForce(ex, p, Fv) {
+    var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, ent = pickEnt(ex, p), k;
+    if (!ent || !(p.v > 0)) return null;
+    var u = pickDir(ex, p, ent), tot = [0, 0, 0], G = new Float64Array(Fv.length);
+    if (p.t === 'n') for (k = 0; k < 3; k++) G[ent.n * nd + k] += p.v * u[k];
+    else if (p.t === 'e') for (k = 0; k < 3; k++) { var h = p.v * ent.len * u[k] / 2; G[ent.a * nd + k] += h; G[ent.b * nd + k] += h; }
+    else if (ex.kind === 'shell') { if (p.d === 'n') F.shellPressure(model, [ent.el], p.v * (p.s === -1 ? -1 : 1), G); else F.shellArea(model, [ent.el], [p.v * u[0], p.v * u[1], p.v * u[2]], G); }
+    else { if (p.d === 'n') F.solidFace(model, [ent.el], 'p', p.v, G); else F.solidFace(model, [ent.el], 't', [p.v * u[0], p.v * u[1], p.v * u[2]], G); }
+    for (var i = 0; i < G.length; i++) if (G[i]) { Fv[i] += G[i]; if (i % nd < 3) tot[i % nd] += G[i]; }
+    return tot;
+  }
   function supportOf(r, key) { for (var i = 0; i < r.sup.length; i++) if (r.sup[i].k === key) return r.sup[i]; return null; }
   function conditions(ex, cfg) {
     var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, nn = model.X.length / 3, fix = new Uint8Array(nn * nd), Fv = new Float64Array(nn * nd), d, i, total = [0, 0, 0];
@@ -393,6 +461,7 @@ var FEMSX = (function (F) {
         else if (l.k === 'f') F.solidFace(model, r.faces, 't', [l.d[0] * l.v / r.size, l.d[1] * l.v / r.size, l.d[2] * l.v / r.size], Fv);
       }
     });
+    if (Array.isArray(cfg.pts)) cfg.pts.forEach(function (p) { pickForce(ex, p, Fv); });
     if (cfg.g) F.weight(model, [0, 0, -9.81], Fv);
     var gross = 0;
     for (i = 0; i < nn; i++) for (d = 0; d < 3; d++) { total[d] += Fv[i * nd + d]; gross += abs(Fv[i * nd + d]); }
@@ -604,6 +673,6 @@ var FEMSX = (function (F) {
     return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
-  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh };
+  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

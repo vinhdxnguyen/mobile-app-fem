@@ -320,5 +320,49 @@ function roofAt(kd) { var ex = X.build('roof', 1), cfg = X.defaults(ex); ex.mode
   });
 })();
 
+/* ---------- loads put on single nodes, element edges and element faces ---------- */
+(function () {
+  function vec(n) { return new Float64Array(n); }
+  function diff(a, b) { var m = 0, s = 0; for (var i = 0; i < a.length; i++) { m = Math.max(m, Math.abs(a[i] - b[i])); s = Math.max(s, Math.abs(b[i])); } return m / (s || 1); }
+  var ex = X.build('plate', 1), cfg = X.defaults(ex), M = ex.model, P = M.X, L = X.pickList(ex), nd = 6, a = 2, p = 10e3;
+  /* pressure on every element face, one by one, pushing down, gives the same forces as the pressure on the named plate */
+  var pts = L.faces.map(function (e, i) {
+    var R = F.frame4(F.elemX(M, e, 4)).R;
+    return { t: 'f', at: [L.fmid[3 * i], L.fmid[3 * i + 1], L.fmid[3 * i + 2]], v: p, d: 'n', s: R[8] > 0 ? -1 : 1 };
+  });
+  var A = X.conditions(ex, cfg), B = X.conditions(ex, { sup: cfg.sup, loads: [], g: 0, mats: cfg.mats, pts: pts });
+  ok('plate: pressure on each element face equals the pressure on the whole plate', diff(B.F, A.F) < 1e-12, diff(B.F, A.F).toExponential(2));
+  close('plate: total of the element pressures is p a^2 downwards', -B.total[2], p * a * a, 1e-12);
+  var rA = X.run(ex, cfg), rB = X.run(ex, { sup: cfg.sup, loads: [], g: 0, mats: cfg.mats, pts: pts });
+  close('plate: same centre deflection either way', rB.U[X.nearestNode(ex, [0, 0, 0]) * 6 + 2], rA.U[X.nearestNode(ex, [0, 0, 0]) * 6 + 2], 1e-9);
+  ok('plate: the textbook check is not offered once loads are placed by hand', rB.checks.length === 0 && rA.checks.length > 0);
+  /* one element face: p times its area */
+  var e0 = X.pickEnt(ex, pts[5]), G = vec(P.length / 3 * nd), tot = X.pickForce(ex, { t: 'f', at: pts[5].at, v: p, d: 'n', s: 1 }, G), q = e0.q;
+  var area = Math.hypot(P[3 * q[1]] - P[3 * q[0]], P[3 * q[1] + 1] - P[3 * q[0] + 1]) * Math.hypot(P[3 * q[3]] - P[3 * q[0]], P[3 * q[3] + 1] - P[3 * q[0] + 1]);
+  close('plate: pressure on one element face is p times its area', Math.hypot(tot[0], tot[1], tot[2]), p * area, 1e-12);
+  ok('plate: the face can be pushed from either side', Math.sign(tot[2]) === -Math.sign(X.pickForce(ex, { t: 'f', at: pts[5].at, v: p, d: 'n', s: -1 }, vec(G.length))[2]));
+  var tv = X.pickForce(ex, { t: 'f', at: pts[5].at, v: p, d: [1, 0, 0] }, vec(G.length));
+  close('plate: a face load along x is p times the area along x', tv[0], p * area, 1e-12); ok('plate: ... and nothing along z', Math.abs(tv[2]) < 1e-9);
+  /* a line load on one element edge: half of q L at each end */
+  var E = L.edges, ea = E[0], eb = E[1], mid = [(P[3 * ea] + P[3 * eb]) / 2, (P[3 * ea + 1] + P[3 * eb + 1]) / 2, (P[3 * ea + 2] + P[3 * eb + 2]) / 2], len = Math.hypot(P[3 * ea] - P[3 * eb], P[3 * ea + 1] - P[3 * eb + 1]);
+  G = vec(G.length); tot = X.pickForce(ex, { t: 'e', at: mid, v: 5e3, d: [0, 0, -2] }, G);
+  close('plate: line load on an element edge totals q L', -tot[2], 5e3 * len, 1e-12);
+  close('plate: ... with half at each end', G[ea * 6 + 2], -2.5e3 * len, 1e-12); close('plate: ... and half at the other end', G[eb * 6 + 2], -2.5e3 * len, 1e-12);
+  /* a point force along a vector */
+  var n0 = X.nearestNode(ex, [0, 0, 0]); G = vec(G.length);
+  tot = X.pickForce(ex, { t: 'n', at: [P[3 * n0], P[3 * n0 + 1], P[3 * n0 + 2]], v: 100e3, d: [1, 1, 0] }, G);
+  close('plate: 100 kN along (1, 1, 0) is 70.71 kN along x', G[n0 * 6], 100e3 / Math.SQRT2, 1e-12); close('plate: ... and 70.71 kN along y', G[n0 * 6 + 1], 100e3 / Math.SQRT2, 1e-12);
+  ok('plate: a spot with no node, edge or face gives nothing', X.pickEnt(ex, { t: 'n', at: [0.123, 0.0456, 0] }) === null && X.pickForce(ex, { t: 'f', at: [5, 5, 5], v: 1, d: 'n' }, vec(G.length)) === null);
+  /* a solid: pressure on each skin face of the free end equals the pressure on the named face, pushing into the bar */
+  var sx = X.build('beam', 1), sc = X.defaults(sx), SL = X.pickList(sx), fr = sx.byName['Free end'], keys = {};
+  fr.faces.forEach(function (q) { keys[q[0] * 6 + q[1]] = 1; });
+  var fpts = []; SL.faces.forEach(function (q, i) { if (keys[q[0] * 6 + q[1]]) fpts.push({ t: 'f', at: [SL.fmid[3 * i], SL.fmid[3 * i + 1], SL.fmid[3 * i + 2]], v: 2e6, d: 'n' }); });
+  var SA = X.conditions(sx, { sup: sc.sup, loads: [{ r: 'Free end', k: 'p', v: 2e6 }], g: 0, mats: sc.mats }), SB = X.conditions(sx, { sup: sc.sup, loads: [], g: 0, mats: sc.mats, pts: fpts });
+  ok('solid: pressure on each face of the free end equals pressure on the named face', fpts.length === fr.faces.length && diff(SB.F, SA.F) < 1e-12, fpts.length + ' faces, ' + diff(SB.F, SA.F).toExponential(2));
+  close('solid: it pushes into the bar, p times 0.2 x 0.4 m', -SB.total[0], 2e6 * 0.08, 1e-12);
+  var sv = X.conditions(sx, { sup: sc.sup, loads: [{ r: 'Free end', k: 'f', v: 100e3, d: [0, 0, -1] }], g: 0, mats: sc.mats }), sw = X.conditions(sx, { sup: sc.sup, loads: [], g: 0, mats: sc.mats, pts: fpts.map(function (q) { return { t: 'f', at: q.at, v: 100e3 / 0.08, d: [0, 0, -7] }; }) });
+  ok('solid: a face load along a vector on every face equals the end force on the named face', diff(sw.F, sv.F) < 1e-12, diff(sw.F, sv.F).toExponential(2));
+})();
+
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

@@ -609,6 +609,100 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.close();
   }
 
+  /* ---------- P. loads on one node, element edge or element face, and forces along a vector ---------- */
+  {
+    const X = (t) => t.win.FEMSX, scrOf = (t, nodes) => { const q = nodes.map((n) => t.api().screen(n)); return [q.reduce((a, b) => a + b[0], 0) / q.length, q.reduce((a, b) => a + b[1], 0) / q.length]; };
+    const tot = (t) => X(t).conditions(t.ex(), Object.assign({}, t.cfg(), { loads: [], g: 0 })).total;
+    t = H.open({ hash: '#plate' }); await t.wait(10); t.click('[data-ms="load"]'); t.frame();
+    ok(t.shown('#pkS') && sel(t, '[data-pk]').map((b) => b.textContent).join() === 'Named part,Node,Edge,Face', 'the Load row has the Named part, Node, Edge and Face filter');
+    ok(t.doc.querySelector('[data-pk="part"]').classList.contains('on'), 'named parts are picked at the start, as before');
+    t.click('[data-pk="n"]'); t.frame();
+    ok(!t.hidden('hSPick') && /Tap a node/.test(t.text('hSPick')) && t.hidden('kindS') && t.hidden('hSLoad'), 'Node shows its own hint and hides the named-part chips');
+    const ex = t.ex(), c0 = X(t).nearestNode(ex, [0, 0, 0]), s0 = t.api().screen(c0);
+    t.tapScreen(s0[0], s0[1]);
+    let P = t.cfg().pts;
+    ok(P.length === 1 && P[0].t === 'n' && Math.hypot(...P[0].at) < 1e-9 && P[0].v === 10e3 && P[0].d.join() === '0,0,-1', 'a tap puts 10 kN down on the centre node');
+    ok(t.text('selSPick') === 'Node at x 0, y 0, z 0 m' && t.text('pickSUnit') === 'kN' && t.doc.getElementById('pickSVal').value === '10', 'the row names the node, in kN');
+    ok(t.doc.querySelector('[data-pd="n"]').hidden && t.doc.querySelector('[data-pd="2-"]').classList.contains('on'), 'a node has no Normal; −Z is on');
+    t.setInput('pickSVal', '100'); ok(t.cfg().pts[0].v === 100e3, 'a typed value is taken');
+    t.click('[data-pd="vec"]'); ok(!t.hidden('vecP'), 'Vector opens the three boxes');
+    t.setInput('pv0', '1'); t.setInput('pv1', '1'); t.setInput('pv2', '0');
+    ok(t.cfg().pts[0].d.join() === '1,1,0', 'the vector (1, 1, 0) is taken');
+    ok(t.text('pvComp') === '= X 70.7, Y 70.7, Z 0 kN', 'its X, Y and Z parts show (' + t.text('pvComp') + ')');
+    let T = tot(t); near(T[0], 100e3 / Math.SQRT2, 1e-9, 'the force along x is 70.71 kN'); near(T[1], 100e3 / Math.SQRT2, 1e-9, 'and along y'); ok(Math.abs(T[2]) < 1e-6, 'and nothing along z');
+    t.setInput('pv0', '0'); t.setInput('pv1', '0'); ok(/not 0/.test(t.text('pvComp')) && t.cfg().pts[0].d.join() === '0,1,0', 'a zero vector is not taken while typing (the last good one was (0, 1, 0))');
+    t.setInput('pv1', '0', 'change'); ok(/points nowhere/.test(toast(t)) && t.doc.getElementById('pv1').value === '1', 'and is refused when the typing ends, the boxes go back');
+    t.tapScreen(s0[0], s0[1]); ok(t.cfg().pts.length === 1 && t.ui().selP === 0, 'a second tap on the same node picks its load, it does not add one');
+    t.click('[data-pd="0+"]'); ok(t.cfg().pts[0].d.join() === '1,0,0' && t.hidden('vecP'), 'an axis chip ends the vector');
+    t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'it solves with the point force');
+    ok(!t.ui().result.checks || t.ui().result.checks.length === 0, 'the textbook check is not offered with a placed load');
+    /* an element edge */
+    t.click('[data-ms="load"]'); t.click('[data-pk="e"]'); t.frame();
+    const L = X(t).pickList(ex), M = ex.model.X;
+    let ei = -1; for (let i = 0; i < L.edges.length; i += 2) { const a = L.edges[i], b = L.edges[i + 1]; if (Math.abs(M[3 * a]) < 0.3 && Math.abs(M[3 * b]) < 0.3 && Math.abs(M[3 * a + 1] - 0.5) < 0.3 && Math.abs(M[3 * a + 1] - M[3 * b + 1]) < 1e-9) { ei = i; break; } }
+    const ea = L.edges[ei], eb = L.edges[ei + 1], len = Math.hypot(M[3 * ea] - M[3 * eb], M[3 * ea + 1] - M[3 * eb + 1]), se = scrOf(t, [ea, eb]);
+    t.tapScreen(se[0], se[1]); P = t.cfg().pts;
+    ok(P.length === 2 && P[1].t === 'e' && t.text('pickSUnit') === 'kN/m' && /^Element edge at/.test(t.text('selSPick')), 'a tap on an element edge puts a line load on it, in kN/m');
+    T = tot(t); near(T[2], -10e3 * len, 1e-9, 'it totals q L on that edge');
+    /* an element face */
+    t.click('[data-pk="f"]'); t.frame();
+    let fi = -1; for (let i = 0; i < L.quads.length; i++) if (Math.hypot(L.fmid[3 * i] + 0.5, L.fmid[3 * i + 1] + 0.5) < 0.2) { fi = i; break; }
+    const sf = scrOf(t, L.quads[fi]); t.tapScreen(sf[0], sf[1]); P = t.cfg().pts;
+    ok(P.length === 3 && P[2].t === 'f' && P[2].d === 'n' && t.text('pickSUnit') === 'kPa', 'a tap on an element face puts 10 kPa on it, normal to it');
+    const q = L.quads[fi], A = Math.abs(M[3 * q[1]] - M[3 * q[0]] + M[3 * q[2]] - M[3 * q[3]]) / 2 * Math.abs(M[3 * q[3] + 1] - M[3 * q[0] + 1] + M[3 * q[2] + 1] - M[3 * q[1] + 1]) / 2;
+    T = tot(t); near(T[2], -10e3 * len - 10e3 * A, 1e-9, 'seen from above it pushes down, p times the face area');
+    ok(t.doc.querySelector('[data-pd="n"]').classList.contains('on') && !t.hidden('bPFlip'), 'Normal is on, and Other side is offered');
+    t.click('#bPFlip'); T = tot(t); near(T[2], -10e3 * len + 10e3 * A, 1e-9, 'Other side pushes it up');
+    t.click('[data-pd="0-"]'); T = tot(t); near(T[0], 100e3 - 10e3 * A, 1e-9, 'a face load along −X is p A along −X'); ok(t.hidden('bPFlip'), 'Other side goes with Normal');
+    t.click('[data-pd="n"]'); ok(t.cfg().pts[2].d === 'n', 'Normal can be picked again');
+    t.frame(); ok(t.texts.indexOf('100 kN') >= 0 && t.texts.indexOf('10 kN/m') >= 0 && t.texts.indexOf('10 kPa') >= 0, 'each placed load is drawn with its size');
+    t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'it solves with all three');
+    /* Erase, Undo and Clear all */
+    t.click('[data-ms="erase"]'); t.frame(); const sn = t.api().screen(c0);
+    t.tapScreen(sn[0], sn[1]); ok(t.cfg().pts.length === 2 && t.cfg().pts.every((p) => p.t !== 'n') && /^Load removed from the node\.Undo$/.test(toast(t)), 'Erase takes the point force off (' + toast(t) + ')');
+    t.click('#bSUndo'); ok(t.cfg().pts.length === 3, 'Undo brings it back');
+    /* saved, and a finer mesh */
+    const saved = JSON.parse(t.win.localStorage.getItem(KEY));
+    ok(saved.cfg.plate.pts.length === 3, 'the placed loads are saved');
+    t.api().level(2); t.frame();
+    ok(t.cfg().pts.length === 1 && t.cfg().pts[0].t === 'n' && Math.hypot(...t.cfg().pts[0].at) < 1e-9 && /2 loads on element edges or faces were taken off/.test(toast(t)), 'on a finer mesh the point force stays and the edge and face loads go, with a message (' + toast(t) + ')');
+    t.close();
+    t = H.open({ storage: { [KEY]: JSON.stringify(Object.assign(saved, { open: true, id: 'plate' })) } }); await t.wait(10);
+    ok(t.cfg().pts.length === 3 && t.cfg().pts[0].d.join() === '1,0,0', 'they come back when the app opens again');
+    saved.cfg.plate.pts.push({ t: 'n', at: [0, 0, 0], v: 5, d: [0, 0, 0], lv: 1 }, { t: 'x', at: [0, 0, 0], v: 5, d: [0, 0, 1], lv: 1 }, { t: 'n', at: [0.0123, 0, 0], v: 5, d: [0, 0, 1], lv: 1 }, { t: 'f', at: [0, 0, 0], v: -3, d: 'n', lv: 1 });
+    t.close(); t = H.open({ storage: { [KEY]: JSON.stringify(saved) } }); await t.wait(10);
+    ok(t.cfg().pts.length === 3 && t.errors.length === 0, 'saved loads that make no sense are dropped');
+    t.close();
+    /* a solid: pressure on a face of the bar pushes into it; the named force can take a vector */
+    t = H.open({ hash: '#beam' }); await t.wait(10); t.click('[data-ms="load"]'); t.click('[data-pk="f"]'); t.frame();
+    const bx = t.ex(), BL = X(t).pickList(bx), BX = bx.model.X; let bi = -1, bz = -1;
+    for (let i = 0; i < BL.quads.length; i++) if (Math.abs(BL.fmid[3 * i + 2] - 0.2) < 1e-9 && Math.abs(BL.fmid[3 * i] - 1) < 0.15 && Math.abs(BL.fmid[3 * i + 1]) < 0.1) { bi = i; break; }
+    const sb = scrOf(t, BL.quads[bi]); t.tapScreen(sb[0], sb[1]); P = t.cfg().pts;
+    ok(P.length === 1 && P[0].t === 'f' && Math.abs(P[0].at[2] - 0.2) < 1e-9 && t.text('pickSUnit') === 'MPa' && t.hidden('bPFlip'), 'on the solid a tap on the top face puts 1 MPa on it, with no Other side');
+    T = tot(t); ok(T[2] < 0 && Math.abs(T[0]) < 1e-6, 'it pushes down into the bar');
+    t.click('[data-pk="part"]'); t.tapRegion('Free end'); t.click('[data-ds="vec"]');
+    ok(!t.hidden('vecS') && t.doc.querySelector('[data-ds="vec"]').classList.contains('on'), 'the named force has a Vector chip too');
+    t.setInput('vs0', '0'); t.setInput('vs1', '1'); t.setInput('vs2', '-1');
+    const fl = t.cfg().loads.filter((l) => l.r === 'Free end')[0];
+    ok(Math.abs(fl.d[1] - Math.SQRT1_2) < 1e-12 && Math.abs(fl.d[2] + Math.SQRT1_2) < 1e-12 && fl.dv.join() === '0,1,-1', 'its direction is the unit of (0, 1, −1)');
+    ok(t.text('vsComp') === '= X 0, Y 70.7, Z -70.7 kN', 'with its parts shown (' + t.text('vsComp') + ')');
+    t.click('[data-ds="2-"]'); ok(!t.cfg().loads.filter((l) => l.r === 'Free end')[0].dv && t.hidden('vecS'), 'an axis chip ends the vector');
+    t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'the solid solves');
+    t.close();
+    /* every example takes a load on a node, an edge and a face, and solves */
+    for (const id of IDS) {
+      t = H.open({ hash: '#' + id }); await t.wait(10); t.click('[data-ms="load"]'); t.frame();
+      const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
+      for (let i = 0; i < N; i++) { if (!t.api().visible(i)) continue; const s1 = t.api().screen(i); const d = -Math.hypot(s1[0] - 195, s1[1] - 260); if (n < 0 || d > best) { best = d; n = i; } }
+      const sp = t.api().screen(n);
+      t.click('[data-pk="n"]'); t.tapScreen(sp[0], sp[1]); t.click('[data-pk="e"]'); t.tapScreen(sp[0] + 3, sp[1] + 3); t.click('[data-pk="f"]'); t.tapScreen(sp[0] + 6, sp[1] + 8);
+      const kinds = t.cfg().pts.map((p) => p.t).sort().join('');
+      ok(kinds === 'efn', id + ': a node, an edge and a face can each take a load (' + kinds + ')');
+      t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, id + ': solves with them: ' + t.errors.join(' | '));
+      t.close();
+    }
+  }
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('STOPPED', e && e.stack || e); console.log(pass + ' passed, ' + (fail + 1) + ' failed'); process.exit(1); });

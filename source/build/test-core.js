@@ -322,5 +322,31 @@ function wobble(i) { return Math.sin(i * 1.7) * 2.2 + Math.cos(i * 0.6) * 1.8; }
   close('principal: pure shear, sigma1 = tau', v.p1, 2e6, 1e-12);
   close('principal: pure shear, sigma3 = -tau', v.p3, -2e6, 1e-12);
 }
+// load on one span, and a line load along a direction vector
+{
+  const L = 5, q = 8, sup = [{ x: 0, y: 0, type: 'pin' }, { x: L, y: 0, type: 'rollerY' }, { x: 2 * L, y: 0, type: 'rollerY' }];
+  const beam = line(1, [0, 0], [2 * L, 0]);
+  const r = FEM.solve(M({ prims: [beam], supports: sup, dloads: [{ prim: 1, w: q, dir: 'down', s0: 0, s1: L }] }));
+  const R = (x) => r.reactions.find((z) => Math.abs(z.x - x) < 1e-9).ry;
+  ok('span load: two-span beam solves', r.ok, r.msg);
+  close('span load on the first span: end reaction 7qL/16', R(0), 7 * q * L / 16, 1e-9);
+  close('span load: middle reaction 5qL/8', R(L), 5 * q * L / 8, 1e-9);
+  close('span load: far end pulls down qL/16', R(2 * L), -q * L / 16, 1e-9);
+  // a span that ends between mesh points gets its own cut
+  const r2 = FEM.solve(M({ prims: [line(1, [0, 0], [6, 0])], supports: [{ x: 0, y: 0, type: 'pin' }, { x: 6, y: 0, type: 'rollerY' }], dloads: [{ prim: 1, w: 10, dir: 'down', s0: 0, s1: 2.3 }] }));
+  close('part load 0 to 2.3 m on a 6 m beam: far reaction q a^2 / 2L', r2.reactions[1].ry, 10 * 2.3 * 2.3 / 12, 1e-9);
+  // a vector (1, -1) at 5 sqrt(2) kN/m is 5 down and 5 to the right
+  const a = FEM.solve(M({ prims: [line(1, [0, 0], [6, 0])], supports: [{ x: 0, y: 0, type: 'pin' }, { x: 6, y: 0, type: 'rollerY' }], dloads: [{ prim: 1, w: 5 * Math.SQRT2, dir: 'vec', d: [1, -1] }] }));
+  const b = FEM.solve(M({ prims: [line(1, [0, 0], [6, 0])], supports: [{ x: 0, y: 0, type: 'pin' }, { x: 6, y: 0, type: 'rollerY' }], dloads: [{ prim: 1, w: 5, dir: 'down' }, { prim: 1, w: 5, dir: 'right' }] }));
+  close('vector line load: same reaction as its two parts (x)', a.reactions[0].rx, b.reactions[0].rx, 1e-9);
+  close('vector line load: same reaction as its two parts (y)', a.reactions[1].ry, b.reactions[1].ry, 1e-9);
+  close('vector line load: same deflection', a.maxDisp, b.maxDisp, 1e-9);
+  // a closed member: a span that runs past its first point
+  const ring = { id: 1, kind: 'circle', pts: FEM.circlePts([0, 0], 1, 64, -Math.PI / 2), closed: true, c: [0, 0], r: 1 };
+  const cum = FEM.primCum(ring), Lr = cum[cum.length - 1];
+  ok('span on a ring: the wrap-around test', FEM.inSpan(0.1, Lr - 0.5, 0.5) && FEM.inSpan(Lr - 0.1, Lr - 0.5, 0.5) && !FEM.inSpan(1, Lr - 0.5, 0.5));
+  close('position along a member', FEM.primPos(line(1, [0, 0], [6, 0]), 2.5, 0, 1e-6), 2.5, 1e-12);
+  ok('a point off the member has no position', FEM.primPos(line(1, [0, 0], [6, 0]), 2.5, 1, 1e-6) === -1);
+}
 console.log(`\n${n - fails}/${n} passed`);
 process.exit(fails ? 1 : 0);

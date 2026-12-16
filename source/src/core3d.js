@@ -220,6 +220,7 @@ var FEM3 = (function () {
     (model.dloads || []).forEach(function (d) {
       P.forEach(function (p, i) { if (p.el.member === d.member) { W[i][0] += d.w[0]; W[i][1] += d.w[1]; W[i][2] += d.w[2]; if (d.w[0] || d.w[1] || d.w[2]) any = true; } });
     });
+    (model.eloads || []).forEach(function (d) { var w = W[d.e]; if (!w) return; w[0] += d.w[0]; w[1] += d.w[1]; w[2] += d.w[2]; if (d.w[0] || d.w[1] || d.w[2]) any = true; });
     if (model.gravity > 0) P.forEach(function (p, i) { W[i][2] -= rhoOf(model, p) * p.sec.A * model.gravity; any = true; });
     return { W: W, any: any };
   }
@@ -235,9 +236,11 @@ var FEM3 = (function () {
     if (!N || !model.elems.length) return fail('empty');
     var H = holds(model), P = prep(model), ND = 6 * N, nheld = 0;
     for (i = 0; i < ND; i++) if (H.fix[i] || H.spr[i] > 0) nheld++;
-    if (!nheld) return fail('nosupport');
+    var relief = !nheld && !!model.relief;   // nothing holds it: balance the loads by the model's own inertia (inertia relief)
+    if (!nheld && !relief) return fail('nosupport');
     var F = new Float64Array(ND), any = false, sumF = [0, 0, 0];
     (model.loads || []).forEach(function (l) { for (var d = 0; d < 6; d++) { F[6 * l.n + d] += l.f[d]; if (l.f[d]) any = true; if (d < 3) sumF[d] += l.f[d]; } });
+    if (model.gravity > 0) (model.masses || []).forEach(function (m) { F[6 * m.n + 2] -= m.m * model.gravity; sumF[2] -= m.m * model.gravity; if (m.m) any = true; });   // weight of added masses
     var LL = lineLoads(model, P), F0 = [];
     P.forEach(function (p, e) {
       var w = LL.W[e]; if (!w[0] && !w[1] && !w[2]) { F0.push(null); return; }
@@ -246,10 +249,34 @@ var FEM3 = (function () {
       for (var d = 0; d < 3; d++) sumF[d] += w[d] * p.L;
     });
     if (!any && !LL.any) return fail('noload');
-    var loose = looseNode(model, H);
+    var loose = relief ? null : looseNode(model, H);
     if (loose) return fail('unstable', loose.node);
 
-    var AS = assemble(model, P, H, false), K = AS.K, map = new Int32Array(ND).fill(-1), n = 0;
+    var AS = assemble(model, P, H, relief), K = AS.K, map = new Int32Array(ND).fill(-1), n = 0, IR = null;
+    if (relief) {
+      /* Inertia relief: the rigid-body acceleration a that the loads would give the free model, from (Phi' M Phi) a = Phi' F.
+         The model is then loaded by F - M Phi a, which is in balance, and the shape is the one with no rigid-body part (Phi' M U = 0). */
+      var cg = [0, 0, 0], mt = 0, Mm = AS.M;
+      P.forEach(function (p) { var me = rhoOf(model, p) * p.sec.A * p.L; mt += me; for (var d = 0; d < 3; d++) cg[d] += me * (p.pa[d] + p.pb[d]) / 2; });
+      (model.masses || []).forEach(function (m) { var nd = model.nodes[m.n]; mt += m.m; cg[0] += m.m * nd.x; cg[1] += m.m * nd.y; cg[2] += m.m * nd.z; });
+      if (!(mt > 0)) return fail('nosupport');
+      cg = [cg[0] / mt, cg[1] / mt, cg[2] / mt];
+      var Phi = rigidModes(model, cg), MP = new Float64Array(ND * 6), mR = new Float64Array(36), fR = new Float64Array(6), a, b, c2;
+      for (i = 0; i < ND; i++) for (c2 = 0; c2 < 6; c2++) { var acc = 0; for (j = 0; j < ND; j++) { var mij = Mm[i * ND + j]; if (mij) acc += mij * Phi[j * 6 + c2]; } MP[i * 6 + c2] = acc; }
+      for (a = 0; a < 6; a++) { for (b = 0; b < 6; b++) { var sab = 0; for (i = 0; i < ND; i++) sab += Phi[i * 6 + a] * MP[i * 6 + b]; mR[a * 6 + b] = sab; } var fa = 0; for (i = 0; i < ND; i++) fa += Phi[i * 6 + a] * F[i]; fR[a] = fa; }
+      var mRc = Float64Array.from(mR); if (cholesky(mRc, 6) >= 0) return fail('illcond');
+      var acc6 = Float64Array.from(fR); cholSolve(mRc, 6, acc6);
+      for (i = 0; i < ND; i++) { var s2 = 0; for (c2 = 0; c2 < 6; c2++) s2 += MP[i * 6 + c2] * acc6[c2]; F[i] -= s2; }
+      /* K + alpha (M Phi) mR^-1 (M Phi)': stiff against rigid motion only, so the solution keeps Phi' M U = 0 */
+      var mRi = new Float64Array(36), tr = 0, trq = 0;
+      for (a = 0; a < 6; a++) { var col = new Float64Array(6); col[a] = 1; cholSolve(mRc, 6, col); for (b = 0; b < 6; b++) mRi[b * 6 + a] = col[b]; }
+      var Q = new Float64Array(ND * 6);
+      for (i = 0; i < ND; i++) for (b = 0; b < 6; b++) { var sq = 0; for (a = 0; a < 6; a++) sq += MP[i * 6 + a] * mRi[a * 6 + b]; Q[i * 6 + b] = sq; }
+      for (i = 0; i < ND; i++) { tr += K[i * ND + i]; for (b = 0; b < 6; b++) trq += Q[i * 6 + b] * MP[i * 6 + b]; }
+      var alpha = trq > 0 ? tr / trq : 1;
+      for (i = 0; i < ND; i++) for (j = 0; j < ND; j++) { var sk = 0; for (b = 0; b < 6; b++) sk += Q[i * 6 + b] * MP[j * 6 + b]; if (sk) K[i * ND + j] += alpha * sk; }
+      IR = { a: Array.from(acc6), cg: cg, mass: mt, inertia: [-fR[0], -fR[1], -fR[2]] };
+    }
     for (i = 0; i < ND; i++) if (!H.fix[i]) map[i] = n++;
     var U = new Float64Array(ND);
     if (n) {
@@ -275,7 +302,8 @@ var FEM3 = (function () {
       }
       reactions.push({ n: s.n, type: s.type, r: r });
     });
-    var res = { ok: true, model: model, P: P, U: U, F0: F0, reactions: reactions, sums: { f: sumF, r: sumR }, nNodes: N, nElems: P.length, nFree: n };
+    if (IR) sumR = IR.inertia.slice();   // with inertia relief the loads are balanced by the inertia forces, shown where reactions would be
+    var res = { ok: true, model: model, P: P, U: U, F0: F0, reactions: reactions, sums: { f: sumF, r: sumR }, nNodes: N, nElems: P.length, nFree: n, relief: IR };
     memberForces(res);
     return res;
   }
@@ -714,8 +742,255 @@ var FEM3 = (function () {
     });
     return w;
   }
+  /* ---------- water: still-water pressure, a linear (Airy) wave, and Morison forces on slender members ----------
+     Airy wave: height H (m), period T (s), water depth h (m), heading dir (degrees, the way the wave travels, from +X towards +Y)
+     and phase (degrees): the crest is at the origin for phase 0 and moves along the heading as the phase grows.
+     Depth below the still water level zwl is z' = z - zwl. Everything is linear: kinematics and pressure are taken up to the still water level. */
+  function airy(o) {
+    var g = o.g || 9.81, H = +o.H || 0, T = +o.T, h = +o.h, w = 2 * PI / T, k = w * w / g, i;
+    for (i = 0; i < 60; i++) { var th = Math.tanh(k * h), f = g * k * th - w * w, df = g * th + g * k * h * (1 - th * th); var dk = f / df; k -= dk; if (abs(dk) < 1e-14 * k) break; }
+    var b = (o.dir || 0) * PI / 180, ph = (o.phase || 0) * PI / 180, a = H / 2, c = [Math.cos(b), Math.sin(b)];
+    /* cosh(k(z'+h))/cosh(kh) and the like, written so that deep water does not overflow */
+    function ratios(zp) {
+      var e1 = Math.exp(k * zp), e2 = Math.exp(-k * (zp + 2 * h)), d = 1 + Math.exp(-2 * k * h), s = 1 - Math.exp(-2 * k * h);
+      return { ch: (e1 + e2) / d, cs: (e1 + e2) / s, ss: (e1 - e2) / s };   // cosh/cosh(kh), cosh/sinh(kh), sinh/sinh(kh)
+    }
+    return { k: k, L: 2 * PI / k, w: w, a: a, H: H, T: T, h: h, dir: o.dir || 0, phase: o.phase || 0, c: c, g: g,
+      /* at a point: dynamic pressure per unit density p/rho (m2/s2), velocity u and acceleration du (m/s, m/s2), surface height eta */
+      at: function (x, y, z, zwl) {
+        var zp = Math.max(-h, z - zwl), th = k * (x * c[0] + y * c[1]) - ph, C = Math.cos(th), S = Math.sin(th), r = ratios(zp);
+        var uh = a * w * r.cs * C, wz = a * w * r.ss * S, ah = a * w * w * r.cs * S, az = -a * w * w * r.ss * C;
+        return { p: g * a * r.ch * C, u: [uh * c[0], uh * c[1], wz], du: [ah * c[0], ah * c[1], az], eta: a * C };
+      } };
+  }
+  /* Pressure integrated over simple surfaces. Each piece calls back with sample points (x, outward normal, area, tag).
+     cyl: vertical cylinder wall {c:[x,y], r, z0, z1, skip(x,y,z)}; disc: {c:[x,y,z], r, up (+1 normal up, -1 down), skip}; rect: {o, u, v, n, nu, nv, skip};
+     tri: {a, b, c, n, skip}. Cuts at the still water level zwl (nothing above it is wet). */
+  var GL4 = [[-0.8611363115940526, 0.3478548451374538], [-0.3399810435848563, 0.6521451548625461], [0.3399810435848563, 0.6521451548625461], [0.8611363115940526, 0.3478548451374538]];
+  function zParts(z0, z1, cuts, dz) {   // pieces of [z0, z1] split at the cuts and at most dz long
+    var pts = [z0, z1].concat((cuts || []).filter(function (z) { return z > z0 && z < z1; })).sort(function (a, b) { return a - b; }), out = [], i, j;
+    for (i = 0; i < pts.length - 1; i++) { var a = pts[i], b = pts[i + 1], n = Math.max(1, Math.ceil((b - a) / dz)); if (b - a < 1e-12) continue; for (j = 0; j < n; j++) out.push([a + (b - a) * j / n, a + (b - a) * (j + 1) / n]); }
+    return out;
+  }
+  function samples(prim, zwl, cb, opt) {
+    var NT = (opt && opt.nt) || 48, H = (opt && opt.h) || 0.35, i, j, q;
+    if (prim.cyl) {
+      var C = prim.cyl, top = Math.min(C.z1, zwl); if (top <= C.z0) return;
+      zParts(C.z0, top, C.cuts, (opt && opt.dz) || 1).forEach(function (pc) {
+        for (q = 0; q < 4; q++) {
+          var z = (pc[0] + pc[1]) / 2 + GL4[q][0] * (pc[1] - pc[0]) / 2, wz = GL4[q][1] * (pc[1] - pc[0]) / 2;
+          for (j = 0; j < NT; j++) {
+            var th = 2 * PI * (j + 0.5) / NT, nx = Math.cos(th), ny = Math.sin(th), x = C.c[0] + C.r * nx, y = C.c[1] + C.r * ny;
+            if (C.skip && C.skip(x, y, z)) continue;
+            cb([x, y, z], [nx, ny, 0], C.r * 2 * PI / NT * wz, prim.tag);
+          }
+        }
+      });
+    } else if (prim.disc) {
+      var D = prim.disc; if (D.c[2] > zwl) return;
+      var NR = 6;
+      for (i = 0; i < NR; i++) {
+        var r0 = D.r * i / NR, r1 = D.r * (i + 1) / NR;
+        for (q = 0; q < 4; q++) {
+          var rr = (r0 + r1) / 2 + GL4[q][0] * (r1 - r0) / 2, wr = GL4[q][1] * (r1 - r0) / 2 * rr;
+          for (j = 0; j < NT; j++) {
+            var t2 = 2 * PI * (j + 0.5) / NT, px = D.c[0] + rr * Math.cos(t2), py = D.c[1] + rr * Math.sin(t2);
+            if (D.skip && D.skip(px, py, D.c[2])) continue;
+            cb([px, py, D.c[2]], [0, 0, D.up], wr * 2 * PI / NT, prim.tag);
+          }
+        }
+      }
+    } else if (prim.rect) {
+      /* o + s u + t v, s and t in 0..1; vertical walls are cut at zwl along v when v is vertical */
+      var R = prim.rect, lu = vlen(R.u), lv = vlen(R.v), nu = Math.max(1, Math.ceil(lu / H)), nv = Math.max(1, Math.ceil(lv / H)), t1 = 1;
+      if (abs(R.v[2]) > 1e-12 && abs(R.u[2]) < 1e-12) { t1 = Math.min(1, (zwl - R.o[2]) / R.v[2]); if (R.v[2] < 0) t1 = 1; if (t1 <= 0) return; nv = Math.max(1, Math.ceil(lv * t1 / H)); }
+      else if (abs(R.u[2]) < 1e-12 && abs(R.v[2]) < 1e-12 && R.o[2] > zwl) return;
+      var da = lu * lv * t1 / (nu * nv);
+      function at(s1, t2) { return [R.o[0] + s1 * R.u[0] + t2 * R.v[0], R.o[1] + s1 * R.u[1] + t2 * R.v[1], R.o[2] + s1 * R.u[2] + t2 * R.v[2]]; }
+      for (i = 0; i < nu; i++) for (j = 0; j < nv; j++) {
+        var sa = i / nu, sb = (i + 1) / nu, ta = j / nv * t1, tb = (j + 1) / nv * t1;
+        if (R.skip) {   // a cell that a cut-out crosses is split 4 x 4
+          var ks = [at(sa, ta), at(sb, ta), at(sa, tb), at(sb, tb), at((sa + sb) / 2, (ta + tb) / 2)].map(function (x) { return R.skip(x[0], x[1], x[2]) ? 1 : 0; }), sk = ks[0] + ks[1] + ks[2] + ks[3] + ks[4];
+          if (sk === 5) continue;
+          if (sk > 0) { for (var a2 = 0; a2 < 4; a2++) for (var b2 = 0; b2 < 4; b2++) { var xx = at(sa + (sb - sa) * (a2 + 0.5) / 4, ta + (tb - ta) * (b2 + 0.5) / 4); if (!R.skip(xx[0], xx[1], xx[2])) cb(xx, R.n, da / 16, prim.tag); } continue; }
+        }
+        cb(at((sa + sb) / 2, (ta + tb) / 2), R.n, da, prim.tag);
+      }
+    } else if (prim.tri) {
+      var T = prim.tri; if (T.a[2] > zwl) return;
+      var e1 = [T.b[0] - T.a[0], T.b[1] - T.a[1], T.b[2] - T.a[2]], e2 = [T.c[0] - T.a[0], T.c[1] - T.a[1], T.c[2] - T.a[2]], area = vlen(cross(e1, e2)) / 2;
+      var n = Math.max(1, Math.ceil(Math.max(vlen(e1), vlen(e2)) / H)) * (T.skip ? 4 : 1), dA = area / (n * n);
+      for (i = 0; i < n; i++) for (j = 0; j < n - i; j++) {
+        for (var kk = 0; kk < 2; kk++) {
+          if (kk === 1 && i + j >= n - 1) continue;
+          var u = (i + (kk ? 2 : 1) / 3) / n, v = (j + (kk ? 2 : 1) / 3) / n, x3 = [T.a[0] + u * e1[0] + v * e2[0], T.a[1] + u * e1[1] + v * e2[1], T.a[2] + u * e1[2] + v * e2[2]];
+          if (T.skip && T.skip(x3[0], x3[1], x3[2])) continue;
+          cb(x3, T.n, dA, prim.tag);
+        }
+      }
+    }
+  }
+  /* The wetted outer surface of the floater as simple pieces, each tagged with what carries it:
+     {m: member id} (spread onto the nearest element of that member) or {n: node} (put on that node). */
+  function hullPieces(model) {
+    var G = GEO, zb = G.zk, zd = G.zk + G.ph, hw = G.pb / 2, s0 = G.pb / (2 * sqrt(3)), out = [], k, colM = [], ponM = [];
+    if (!model.col) return out;   // not the floater: no hull, only slender members
+    model.members.forEach(function (m) { if (m.type === 'col') colM[m.idx] = m.id; if (m.type === 'pon') ponM[m.idx] = m.id; });
+    function inBox(k2, x, y, z) {   // inside the box of pontoon k2 (its plan from s0 to R, and its height)
+      var e = arm(k2), s = x * e[0] + y * e[1], t = -x * e[1] + y * e[0];
+      return z >= zb - 1e-9 && z <= zd + 1e-9 && s >= s0 - 1e-9 && s <= G.R + 1e-9 && abs(t) <= hw + 1e-9;
+    }
+    function inDisc(c, x, y) { var e = c ? arm(c - 1) : [0, 0, 0], cx = c ? G.R * e[0] : 0, cy = c ? G.R * e[1] : 0, r = c ? G.ro : G.rc; return (x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r; }
+    function inOuter(x, y) { return inDisc(1, x, y) || inDisc(2, x, y) || inDisc(3, x, y); }
+    var cuts = G.colz.concat([zd]);
+    for (var c = 0; c < 4; c++) {
+      var e = c ? arm(c - 1) : [0, 0, 0], cx = c ? G.R * e[0] : 0, cy = c ? G.R * e[1] : 0, r = c ? G.ro : G.rc, node0 = model.col[c][0], nodeT = model.col[c][G.colz.length - 1];
+      out.push({ cyl: { c: [cx, cy], r: r, z0: c ? zb : zd, z1: G.zt, cuts: cuts, skip: c ? (function (kk) { return function (x, y, z) { return inBox(kk, x, y, z); }; })(c - 1) : null }, tag: { m: colM[c], part: 'col' } });
+      if (c) out.push({ disc: { c: [cx, cy, zb], r: r, up: -1 }, tag: { n: node0, part: 'col' } });
+      out.push({ disc: { c: [cx, cy, G.zt], r: r, up: 1 }, tag: { n: nodeT, part: 'col' } });
+    }
+    for (k = 0; k < 3; k++) {
+      var a = arm(k), nr = [-a[1], a[0], 0], L = G.R - s0, o1 = [s0 * a[0] - hw * nr[0], s0 * a[1] - hw * nr[1]], u = [L * a[0], L * a[1], 0], v = [2 * hw * nr[0], 2 * hw * nr[1], 0];
+      var tagP = { m: ponM[k], part: 'pon' };
+      out.push({ rect: { o: [o1[0], o1[1], zb], u: u, v: v, n: [0, 0, -1], skip: function (x, y) { return inOuter(x, y); } }, tag: tagP });                                   // keel
+      out.push({ rect: { o: [o1[0], o1[1], zd], u: u, v: v, n: [0, 0, 1], skip: function (x, y) { return inOuter(x, y) || inDisc(0, x, y); } }, tag: tagP });                // deck
+      out.push({ rect: { o: [s0 * a[0] + hw * nr[0], s0 * a[1] + hw * nr[1], zb], u: u, v: [0, 0, G.ph], n: nr }, tag: tagP });                                                 // the two sides
+      out.push({ rect: { o: [s0 * a[0] - hw * nr[0], s0 * a[1] - hw * nr[1], zb], u: u, v: [0, 0, G.ph], n: [-nr[0], -nr[1], 0] }, tag: tagP });
+    }
+    /* the middle triangle where the three pontoons meet; its corners are the inner corners of the boxes */
+    var V = [0, 1, 2].map(function (q) { var a2 = arm(q), n2 = [-a2[1], a2[0]]; return [s0 * a2[0] + hw * n2[0], s0 * a2[1] + hw * n2[1]]; });
+    var tagH = { n: model.col[0][1], part: 'pon' };
+    out.push({ tri: { a: [V[0][0], V[0][1], zb], b: [V[1][0], V[1][1], zb], c: [V[2][0], V[2][1], zb], n: [0, 0, -1] }, tag: tagH });
+    out.push({ tri: { a: [V[0][0], V[0][1], zd], b: [V[1][0], V[1][1], zd], c: [V[2][0], V[2][1], zd], n: [0, 0, 1], skip: function (x, y) { return inDisc(0, x, y); } }, tag: tagH });
+    return out;
+  }
+  /* Total force and moment (about the origin) of -p n dA over pieces, for a pressure function pf(x, y, z) (Pa). For checks and the draft. */
+  function surfaceForce(pieces, pf, zwl, opt) {
+    var F = [0, 0, 0], M = [0, 0, 0], A = 0;
+    pieces.forEach(function (pc) {
+      samples(pc, zwl, function (x, n, dA) {
+        var p = pf(x[0], x[1], x[2]); A += dA; if (!p) return;
+        var f = [-p * n[0] * dA, -p * n[1] * dA, -p * n[2] * dA], m = cross(x, f);
+        F[0] += f[0]; F[1] += f[1]; F[2] += f[2]; M[0] += m[0]; M[1] += m[1]; M[2] += m[2];
+      }, opt);
+    });
+    return { F: F, M: M, A: A };
+  }
+  /* The flat, level pieces of the hull (height, area, +1 facing up or -1 down) and the struts (height of mid point, volume): enough for the still-water lift at any level. */
+  function levelPieces(model) {
+    var key = JSON.stringify(model.opts || {}) + model.nodes.length;
+    if (model._lvl && model._lvl.key === key) return model._lvl;
+    var flat = [];
+    hullPieces(model).forEach(function (pc) {
+      if (pc.cyl || (pc.rect && abs(pc.rect.n[2]) < 0.5)) return;
+      var z = pc.disc ? pc.disc.c[2] : pc.rect ? pc.rect.o[2] : pc.tri.a[2], up = pc.disc ? pc.disc.up : pc.rect ? pc.rect.n[2] : pc.tri.n[2], A = 0;
+      samples(pc, Infinity, function (x, n, dA) { A += dA; });
+      flat.push({ z: z, A: A, up: up });
+    });
+    var struts = [];
+    prep(model).forEach(function (p) { var m = model.members[p.el.member]; if (m && m.type === 'strut') struts.push({ z: (p.pa[2] + p.pb[2]) / 2, V: PI * p.sec.D * p.sec.D / 4 * p.L }); });
+    Object.defineProperty(model, '_lvl', { value: { key: key, flat: flat, struts: struts }, enumerable: false, configurable: true, writable: true });
+    return model._lvl;
+  }
+  /* Upward still-water force on the hull (N) with the still water at zwl. Upright walls give no lift. */
+  function buoyancy(model, zwl, rho, g) {
+    var L = levelPieces(model), F = 0;
+    L.flat.forEach(function (q) { if (q.z <= zwl) F += -q.up * rho * g * (zwl - q.z) * q.A; });
+    L.struts.forEach(function (q) { if (q.z <= zwl) F += rho * g * q.V; });
+    return F;
+  }
+  /* The still water level at which the hull carries weight W (N); null if it would sink. */
+  function waterlineFor(model, W, rho, g) {
+    var lo = GEO.zk, hi = GEO.zt, i;
+    if (buoyancy(model, hi, rho, g) < W) return null;
+    for (i = 0; i < 60; i++) { var mid = (lo + hi) / 2; if (buoyancy(model, mid, rho, g) < W) lo = mid; else hi = mid; if (hi - lo < 1e-6) break; }
+    return (lo + hi) / 2;
+  }
+  /* Water loads on the floater, as nodal loads and a uniform load per element (global, N and N/m), ready for solve().
+     o: {rho, g, zwl, still (true: still-water pressure), wave: {H, T, h, dir, phase} or null, CD, CM (Morison on struts)}.
+     Returns {loads: [{n, f[6]}], eloads: [{e, w[3]}], parts: {still, wave, morison}: each {F, M} about the origin, wave (the Airy values)}. */
+  function waterLoads(model, o) {
+    var P = prep(model), N = model.nodes.length, rho = o.rho || 1025, g = o.g || 9.81, zwl = o.zwl, wv = o.wave && o.wave.H > 0 ? airy({ H: o.wave.H, T: o.wave.T, h: o.wave.h, dir: o.wave.dir, phase: o.wave.phase, g: g }) : null;
+    var nodal = new Float64Array(6 * N), eF = P.map(function () { return [0, 0, 0]; }), eM = P.map(function () { return [0, 0, 0]; }), byMember = {};
+    var parts = { still: { F: [0, 0, 0], M: [0, 0, 0] }, wave: { F: [0, 0, 0], M: [0, 0, 0] }, morison: { F: [0, 0, 0], M: [0, 0, 0] } };
+    P.forEach(function (p, e) { (byMember[p.el.member] || (byMember[p.el.member] = [])).push(e); });
+    function sum(part, x, f) { var m = cross(x, f); for (var d = 0; d < 3; d++) { part.F[d] += f[d]; part.M[d] += m[d]; } }
+    function toNode(n, x, f) { var nd = model.nodes[n], r = [x[0] - nd.x, x[1] - nd.y, x[2] - nd.z], m = cross(r, f); for (var d = 0; d < 3; d++) { nodal[6 * n + d] += f[d]; nodal[6 * n + 3 + d] += m[d]; } }
+    function toMember(mid, x, f) {
+      var list = byMember[mid], best = -1, bd = Infinity, bt = 0, i;
+      for (i = 0; i < list.length; i++) {
+        var p = P[list[i]], d = [p.pb[0] - p.pa[0], p.pb[1] - p.pa[1], p.pb[2] - p.pa[2]], t = ((x[0] - p.pa[0]) * d[0] + (x[1] - p.pa[1]) * d[1] + (x[2] - p.pa[2]) * d[2]) / (p.L * p.L);
+        var tc = Math.max(0, Math.min(1, t)), q = [p.pa[0] + tc * d[0] - x[0], p.pa[1] + tc * d[1] - x[1], p.pa[2] + tc * d[2] - x[2]], dd = dot(q, q);
+        if (dd < bd - 1e-12) { bd = dd; best = list[i]; bt = t; }
+      }
+      var pb = P[best];
+      if (bt < -1e-9 && best === list[0]) { toNode(pb.el.a, x, f); return; }
+      if (bt > 1 + 1e-9 && best === list[list.length - 1]) { toNode(pb.el.b, x, f); return; }
+      var c = [(pb.pa[0] + pb.pb[0]) / 2, (pb.pa[1] + pb.pb[1]) / 2, (pb.pa[2] + pb.pb[2]) / 2], m = cross([x[0] - c[0], x[1] - c[1], x[2] - c[2]], f);
+      for (var d2 = 0; d2 < 3; d2++) { eF[best][d2] += f[d2]; eM[best][d2] += m[d2]; }
+    }
+    function put(tag, x, f) { if (tag.n !== undefined) toNode(tag.n, x, f); else toMember(tag.m, x, f); }
+    /* the hull: still-water and wave pressure on its surface */
+    hullPieces(model).forEach(function (pc) {
+      samples(pc, zwl, function (x, n, dA, tag) {
+        if (o.still !== false) { var ps = rho * g * (zwl - x[2]); if (ps) { var fs = [-ps * n[0] * dA, -ps * n[1] * dA, -ps * n[2] * dA]; put(tag, x, fs); sum(parts.still, x, fs); } }
+        if (wv) { var pd = rho * wv.at(x[0], x[1], x[2], zwl).p; if (pd) { var fd = [-pd * n[0] * dA, -pd * n[1] * dA, -pd * n[2] * dA]; put(tag, x, fd); sum(parts.wave, x, fd); } }
+      });
+    });
+    /* struts: slender tubes. Still water: lift across the strut per metre and the pressure on its two ends. Waves: Morison, with CM taking in the wave pressure. */
+    var CD = o.CD === undefined ? 1 : o.CD, CM = o.CM === undefined ? 2 : o.CM;
+    model.members.forEach(function (m) {
+      if (m.type !== 'strut') return;
+      var list = byMember[m.id]; if (!list) return;
+      list.forEach(function (e, qi) {
+        var p = P[e], D = p.sec.D, A = PI * D * D / 4, t = [(p.pb[0] - p.pa[0]) / p.L, (p.pb[1] - p.pa[1]) / p.L, (p.pb[2] - p.pa[2]) / p.L];
+        var za = p.pa[2], zb2 = p.pb[2], s0 = 0, s1 = 1;   // the wet part of the element, up to still water
+        if (za > zwl && zb2 > zwl) return;
+        if (za > zwl) s0 = (za - zwl) / (za - zb2); else if (zb2 > zwl) s1 = (zwl - za) / (zb2 - za);
+        for (var q = 0; q < 4; q++) {
+          var xi = s0 + (s1 - s0) * (0.5 + GL4[q][0] / 2), wl = GL4[q][1] / 2 * p.L * (s1 - s0), x = [p.pa[0] + xi * (p.pb[0] - p.pa[0]), p.pa[1] + xi * (p.pb[1] - p.pa[1]), p.pa[2] + xi * (p.pb[2] - p.pa[2])];
+          if (o.still !== false) { var zt = t[2], fs = [-rho * g * A * zt * t[0] * wl, -rho * g * A * zt * t[1] * wl, rho * g * A * (1 - zt * zt) * wl]; put({ m: m.id }, x, fs); sum(parts.still, x, fs); }
+          if (wv) {
+            var kin = wv.at(x[0], x[1], x[2], zwl), un = kin.u.slice(), an = kin.du.slice(), uu = dot(kin.u, t), aa = dot(kin.du, t), d;
+            for (d = 0; d < 3; d++) { un[d] -= uu * t[d]; an[d] -= aa * t[d]; }
+            var sp = vlen(un), fm = [0, 0, 0];
+            for (d = 0; d < 3; d++) fm[d] = (rho * CM * A * an[d] + 0.5 * rho * CD * D * sp * un[d]) * wl;
+            put({ m: m.id }, x, fm); sum(parts.morison, x, fm);
+          }
+        }
+        [[0, list[0] === e ? -1 : 0], [1, list[list.length - 1] === e ? 1 : 0]].forEach(function (end) {   // the closed ends of the strut
+          if (!end[1]) return;
+          var x = end[0] ? p.pb : p.pa; if (x[2] > zwl) return;
+          var pr = (o.still !== false ? rho * g * (zwl - x[2]) : 0) + (wv ? rho * wv.at(x[0], x[1], x[2], zwl).p : 0), f = [-pr * A * end[1] * t[0], -pr * A * end[1] * t[1], -pr * A * end[1] * t[2]];
+          toNode(end[0] ? p.el.b : p.el.a, x, f); sum(wv && o.still === false ? parts.wave : parts.still, x, f);
+        });
+      });
+    });
+    var loads = [], eloads = [];
+    for (var n = 0; n < N; n++) { var f = Array.prototype.slice.call(nodal, 6 * n, 6 * n + 6); if (f.some(function (v) { return v !== 0; })) loads.push({ n: n, f: f }); }
+    P.forEach(function (p, e) {
+      var F = eF[e]; if (F[0] || F[1] || F[2]) eloads.push({ e: e, w: [F[0] / p.L, F[1] / p.L, F[2] / p.L] });
+      var M = eM[e]; if (M[0] || M[1] || M[2]) { loads.push({ n: p.el.a, f: [0, 0, 0, M[0] / 2, M[1] / 2, M[2] / 2] }); loads.push({ n: p.el.b, f: [0, 0, 0, M[0] / 2, M[1] / 2, M[2] / 2] }); }
+    });
+    return { loads: loads, eloads: eloads, parts: parts, wave: wv, zwl: zwl };
+  }
+  /* Rigid-body motions of the nodes (6 columns), about point c. */
+  function rigidModes(model, c) {
+    var N = model.nodes.length, ND = 6 * N, Phi = new Float64Array(ND * 6), i, d;
+    for (i = 0; i < N; i++) {
+      var r = [model.nodes[i].x - c[0], model.nodes[i].y - c[1], model.nodes[i].z - c[2]];
+      for (d = 0; d < 3; d++) Phi[(6 * i + d) * 6 + d] = 1;
+      /* rotation about X, Y, Z: u = theta x r */
+      Phi[(6 * i + 1) * 6 + 3] = -r[2]; Phi[(6 * i + 2) * 6 + 3] = r[1];
+      Phi[(6 * i) * 6 + 4] = r[2]; Phi[(6 * i + 2) * 6 + 4] = -r[0];
+      Phi[(6 * i) * 6 + 5] = -r[1]; Phi[(6 * i + 1) * 6 + 5] = r[0];
+      for (d = 0; d < 3; d++) Phi[(6 * i + 3 + d) * 6 + 3 + d] = 1;
+    }
+    return Phi;
+  }
+
   return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
-    floater: floater, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
+    floater: floater, airy: airy, samples: samples, hullPieces: hullPieces, surfaceForce: surfaceForce, buoyancy: buoyancy, waterlineFor: waterlineFor, waterLoads: waterLoads, rigidModes: rigidModes, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
