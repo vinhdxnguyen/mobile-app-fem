@@ -33,7 +33,7 @@ Status: the saving logic was checked in an automated test, but the app has not y
 
 **Erase** removes one line, circle, support or load at each tap. To empty the whole sketch, tap **Clear all** on the Erase row, then tap again to confirm. **Undo** brings it back. The menu has the same button under **Start again**.
 
-To remove many loads and supports at once, choose **Box** on the Erase row and drag a box round them, or press **On the selection** to take what sits on the points, members, spans, edges or faces picked with Select. Pick **Loads**, **Supports** or **Both**: the button then shows how many will go, such as **Remove 12 loads and 3 supports**, and nothing is removed until you press it. **Undo** in the message brings them back. This works the same on the 2D sketch, the plates, shells and solids, and the 3D floater.
+To remove many loads and supports at once, choose **Box** on the Erase row and drag a box round them, or press **On the selection** to take what sits on the points, members, spans, edges or faces picked with Select. Pick **Loads**, **Supports** or **Both**: the button then shows how many will go, such as **Remove 12 loads and 3 supports**, and nothing is removed until you press it. **Undo** in the message brings them back. This works the same on the 2D sketch, the plates, shells and solids, and the 3D floater. On the floater, a single tap in Erase and **Remove all** can now be taken back with **Undo** as well.
 
 Undo, redo, three examples and the material settings are in the top bar and the menu.
 
