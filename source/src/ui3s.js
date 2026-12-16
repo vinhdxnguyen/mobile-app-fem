@@ -29,7 +29,7 @@
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
   var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
-  var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0 };
+  var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
   var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
@@ -293,6 +293,7 @@
   /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
   function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; hideToast(); }
   function changed(what) {
+    rmCancel();
     if (undoCfg) hideToast();   // the Undo on show was for the set-up before this change
     ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
     if (what !== 1) ui.modes = null;
@@ -678,6 +679,7 @@
         else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
       });
       drawLoads(B);
+      if (ui.mode === 'erase') drawRm(B);
       if (ui.mode === 'erase') EX.regions.forEach(function (r) {   // what can be erased is named, with what it carries
         if (!carries(r)) return;
         var p = spot(r); if (!p) return;
@@ -787,6 +789,7 @@
     if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
     if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
     if ((m === 'support' || m === 'load') && curSel().length) ui.pk = 'sel';
+    if (m !== ui.mode) { rmCancel(); ui.box = null; }
     ui.mode = m; if (m !== 'support' && m !== 'load') ui.sel = null; else if (ui.sel) { var r = region(ui.sel); if (!r || !(m === 'support' ? r.sup.length : r.loads.length)) ui.sel = null; }
     sync(); draw(); resizeSoon();
   }
@@ -847,7 +850,7 @@
     if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
-    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : ui.mode === 'select' && ui.sw === 'box' ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
+    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : (ui.mode === 'select' && ui.sw === 'box') || (ui.mode === 'erase' && ui.rm.way === 'box') ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
     else anchor2();
     if (e.cancelable) e.preventDefault();
   }
@@ -869,7 +872,7 @@
     if (!(e.pointerId in ptrs)) return;
     delete ptrs[e.pointerId];
     var n = nPtr();
-    if (gest && gest.kind === 'box' && gest.moved && n === 0) { var bx = ui.box; ui.box = null; if (bx && e.type !== 'pointercancel') boxSelect(bx); else draw(); }
+    if (gest && gest.kind === 'box' && gest.moved && n === 0) { var bx = ui.box; ui.box = null; if (bx && e.type !== 'pointercancel') { if (ui.mode === 'erase') rmBox(bx); else boxSelect(bx); } else draw(); }
     if (gest && (gest.kind === 'turn' || gest.kind === 'pan' || gest.kind === 'box') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
     if (n === 0) { gest = null; saveSoon(); }
     else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
@@ -1012,6 +1015,94 @@
     } else if (ui.mode === 'result' && ui.result) { ui.probe = nearNode(x, y); draw(); }
   }
 
+  /* ---------- removing many loads and supports at once: those inside a box, or those on the selection ---------- */
+  function rmCancel() { ui.rm.items = null; ui.rm.src = ''; }
+  function rmKind(x) { return x.k === 'ps' || x.k === 'rs' ? 'sup' : 'load'; }
+  /* what is marked and still there, of the kind chosen on the row */
+  function rmList() {
+    var it = ui.rm.items; if (!it) return [];
+    return it.filter(function (x) {
+      if (ui.rm.what !== 'both' && ui.rm.what !== rmKind(x)) return false;
+      return x.k === 'pl' ? pts().indexOf(x.p) >= 0 : x.k === 'ps' ? psups().indexOf(x.p) >= 0 : x.k === 'rs' ? !!CFG.sup[x.r] : !!(loadOn(x.r) && loadOn(x.r).v);
+    });
+  }
+  function rmWords(L) {
+    var nl = 0, ns = 0; L.forEach(function (x) { if (rmKind(x) === 'sup') ns++; else nl++; });
+    var a = []; if (nl) a.push(grp(nl) + (nl === 1 ? ' load' : ' loads')); if (ns) a.push(grp(ns) + (ns === 1 ? ' support' : ' supports'));
+    return a.join(' and ');
+  }
+  function rmWhatWords() { return ui.rm.what === 'both' ? 'loads or supports' : ui.rm.what === 'sup' ? 'supports' : 'loads'; }
+  function rmSay(where) {
+    var L = rmList();
+    toast(L.length ? rmWords(L) + ' ' + where + '. Press Remove to take ' + (L.length === 1 ? 'it' : 'them') + ' away.' : 'There are no ' + rmWhatWords() + ' ' + where + '.' + (CFG.g && ui.rm.what !== 'sup' ? ' The own weight is removed with its own button.' : ''));
+  }
+  /* the nodes a mark sits on: its node, the ends of its edge or the corners of its face */
+  function markNodes(p) { return FEMSX.pickNodes(entOf(p)); }
+  function rmBox(b) {
+    if (raf) drawNow();
+    var x0 = Math.min(b[0], b[2]), x1 = Math.max(b[0], b[2]), y0 = Math.min(b[1], b[3]), y1 = Math.max(b[1], b[3]), B = basis(), it = [];
+    function inb(x, y) { return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
+    function inN(n) { return inb(sx(n), sy(n)); }
+    function mark(p) { var q = scr(B, p.at), e = entOf(p); if (!inb(q[0], q[1])) return false; if (!e) return true; return e.f !== undefined ? faceShown(e.f, B.d) || e.q.some(vis) : FEMSX.pickNodes(e).some(vis); }
+    pts().forEach(function (p) { if (mark(p)) it.push({ k: 'pl', p: p }); });
+    psups().forEach(function (p) { if (mark(p)) it.push({ k: 'ps', p: p }); });
+    EX.regions.forEach(function (r) {
+      if (!carries(r) || !r.nodes.every(inN) || !r.nodes.some(vis)) return;
+      if (loaded(r)) it.push({ k: 'rl', r: r.name });
+      if (CFG.sup[r.name]) it.push({ k: 'rs', r: r.name });
+    });
+    ui.rm.items = it; ui.rm.src = 'box'; rmSay('lie fully inside the box'); sync(); draw();
+  }
+  function rmSel() {
+    var ks = {}, nE = {}, nFc = {}, any = 0;
+    ['n', 'e', 'f'].forEach(function (t) { ui.sels[t].forEach(function (h) { var k = keyOf(h); if (!k) return; ks[k] = 1; any++; markNodes(h).forEach(function (n) { if (t !== 'f') nE[n] = 1; if (t !== 'e') nFc[n] = 1; }); }); });
+    if (!any) { toast('Nothing is selected for this. Use the Select tool to pick nodes, edges or faces first, by tap or with a box.'); return; }
+    var it = [];
+    pts().forEach(function (p) { if (ks[keyOf(p)]) it.push({ k: 'pl', p: p }); });
+    psups().forEach(function (p) { if (ks[keyOf(p)]) it.push({ k: 'ps', p: p }); });
+    /* a named edge is on the selection when the selected nodes and edges cover all of it, a named face when the selected nodes and faces do */
+    EX.regions.forEach(function (r) {
+      if (!carries(r)) return;
+      var cov = r.type === 'edge' ? nE : nFc; if (!r.nodes.every(function (n) { return cov[n]; })) return;
+      if (loaded(r)) it.push({ k: 'rl', r: r.name });
+      if (CFG.sup[r.name]) it.push({ k: 'rs', r: r.name });
+    });
+    ui.rm.items = it; ui.rm.src = 'sel'; rmSay('are on the selection'); sync(); draw();
+  }
+  function doRm() {
+    var L = rmList(); if (!L.length) { rmCancel(); sync(); draw(); return; }
+    var w = rmWords(L), sup = L.some(function (x) { return rmKind(x) === 'sup'; });
+    var gpl = L.filter(function (x) { return x.k === 'pl'; }).map(function (x) { return x.p; }), gps = L.filter(function (x) { return x.k === 'ps'; }).map(function (x) { return x.p; });
+    var grl = {}, grs = {}; L.forEach(function (x) { if (x.k === 'rl') grl[x.r] = 1; if (x.k === 'rs') grs[x.r] = 1; });
+    erase(sup ? 2 : 1, function () {
+      CFG.pts = pts().filter(function (p) { return gpl.indexOf(p) < 0; });
+      CFG.psup = psups().filter(function (p) { return gps.indexOf(p) < 0; });
+      CFG.loads = CFG.loads.filter(function (l) { return !grl[l.r]; });
+      Object.keys(grs).forEach(function (k) { delete CFG.sup[k]; });
+    }, 'Removed ' + w + '.');
+  }
+  /* what Remove would take, ringed in the load colour */
+  function drawRm(B) {
+    var L = rmList(); if (!L.length) return;
+    ctx.setLineDash([]); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    L.forEach(function (x) {
+      var q;
+      if (x.k === 'pl' || x.k === 'ps') {   // a face is tinted, an edge drawn thick, a node ringed
+        var e = entOf(x.p), ns = FEMSX.pickNodes(e);
+        if (ns.length > 1) {
+          ctx.beginPath(); ns.forEach(function (n, j) { var q2 = scr(B, nodeAt(n)); if (j) ctx.lineTo(q2[0], q2[1]); else ctx.moveTo(q2[0], q2[1]); });
+          if (ns.length > 2) { ctx.closePath(); ctx.globalAlpha = 0.38; ctx.fillStyle = pal.load; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = pal.load; ctx.lineWidth = 1.4; ctx.stroke(); }
+          else { ctx.globalAlpha = 0.5; ctx.strokeStyle = pal.load; ctx.lineWidth = 8; ctx.stroke(); ctx.globalAlpha = 1; }
+          return;
+        }
+        q = scr(B, x.p.at);
+      }
+      else { var r = region(x.r); if (r && r.type === 'edge' && edgePath(r)) { ctx.globalAlpha = 0.4; ctx.strokeStyle = pal.load; ctx.lineWidth = 10; ctx.stroke(); ctx.globalAlpha = 1; } var sp = spot(r); q = sp ? [sp.x, sp.y] : null; }
+      if (!q) return;
+      ctx.strokeStyle = pal.halo; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(q[0], q[1], 13, 0, 2 * PI); ctx.stroke();
+      ctx.strokeStyle = pal.load; ctx.lineWidth = 2.6; ctx.stroke();
+    });
+  }
   /* ---------- controls ---------- */
   function toast(msg, kind, ms, undo) {
     var t = $('toastS'); if (!ui.on || !t) return; undoCfg = null; t.className = (kind || '') + (undo ? ' act' : ''); t.textContent = '';
@@ -1055,6 +1146,11 @@
     each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
     $('bSModes').classList.toggle('on', ui.mode === 'modes');
     ['View', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
+    each('[data-sew]', function (b) { b.classList.toggle('on', b.getAttribute('data-sew') === ui.rm.way); });
+    each('[data-srw]', function (b) { b.classList.toggle('on', b.getAttribute('data-srw') === ui.rm.what); });
+    var rl = rmList(), nsel = ui.sels.n.length + ui.sels.e.length + ui.sels.f.length;
+    $('sEraseHint').textContent = ui.rm.items ? (rl.length ? rmWords(rl) + (ui.rm.src === 'box' ? ' inside the box' : ' on the selection') : 'No ' + rmWhatWords() + ' there') : ui.rm.way === 'box' ? 'Drag a box round the loads and supports to remove.' : 'Tap a named edge or face to remove its load or support.';
+    $('bSRmSel').hidden = !nsel; $('bSRm').hidden = !rl.length; $('bSRm').textContent = 'Remove ' + rmWords(rl); $('bSRmNo').hidden = !ui.rm.items;
     $('tSMesh').classList.toggle('on', S.mesh);
     var cl = S.clip, sl = $('clipSPos'), st = clipStep(cl.axis), lo = BX[cl.axis][0], hi = BX[cl.axis][1];
     $('tSClip').classList.toggle('on', cl.on); $('clipS').hidden = !cl.on || !(ui.mode === 'view' || ui.mode === 'result' || ui.mode === 'modes'); $('hSView').hidden = cl.on;
@@ -1330,7 +1426,11 @@
       '<div class="dirs" id="dirsP" hidden><button class="chip" data-pd="n" aria-label="At right angles to the face">Normal</button><button class="chip" id="bPFlip" aria-label="Push from the other side">Other side</button><button class="chip" data-pd="w" aria-label="Wind: pushes only on the faces that look into it">Wind</button>' + dirs.replace(/data-ds=/g, 'data-pd=') + '<button class="chip" data-pd="vec" aria-label="Along a vector you type">Vector</button></div>' + vecRow('vecP', 'pv') +
       '<div id="windP" class="crow" hidden><label class="val"><span class="hint">Wind speed</span><input id="windV" type="number" inputmode="decimal" step="any" min="0" aria-label="Wind speed"><span>m/s</span></label><span class="hint">p = ½ · 1.225 · V&sup2;</span></div>' +
       '<button id="tSGrav" class="chip">Own weight</button></div>' +
-      '<div id="oSErase" class="orow" hidden><span class="hint">Tap a named edge or face to remove its load or support.</span><button id="bSNoGrav" class="chip" hidden>Remove own weight</button><button id="bSClearAll" class="chip danger">Clear all</button></div>' +
+      '<div id="oSErase" class="orow" hidden>' +
+      '<div class="seg" role="group" aria-label="How to erase"><button data-sew="tap">Tap</button><button data-sew="box">Box</button></div>' +
+      '<div class="seg" role="group" aria-label="What to remove"><button data-srw="load">Loads</button><button data-srw="sup">Supports</button><button data-srw="both">Both</button></div>' +
+      '<span class="hint" id="sEraseHint">Tap a named edge or face to remove its load or support.</span>' +
+      '<button id="bSRmSel" class="chip" hidden>On the selection</button><button id="bSRm" class="chip danger" hidden></button><button id="bSRmNo" class="chip" hidden>Cancel</button><button id="bSNoGrav" class="chip" hidden>Remove own weight</button><button id="bSClearAll" class="chip danger">Clear all</button></div>' +
       '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><select id="resSField" class="rfield" aria-label="Result to show">' +
       FS.map(function (f) { return '<option value="' + f.id + '">' + f.menu + '</option>'; }).join('') + '</select>' +
       '<div class="seg" id="faceS" role="group" aria-label="Face of the plate" hidden>' + FACES.map(function (q) { return '<button data-face="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
@@ -1347,7 +1447,7 @@
       '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
-      '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
+      '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
       '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
@@ -1497,6 +1597,11 @@
       if (Date.now() - armSAt < 400) return;   // a double tap is one tap made twice, not a yes
       disarmS(); erase(2, function () { CFG.sup = {}; CFG.loads = []; CFG.g = 0; CFG.pts = []; CFG.psup = []; }, 'All supports and loads removed.');
     });
+    each('[data-sew]', function (b) { b.addEventListener('click', function () { ui.rm.way = b.getAttribute('data-sew'); rmCancel(); sync(); draw(); toast(ui.rm.way === 'box' ? 'Drag a box: the loads and supports fully inside it are marked, and Remove takes them away. Two fingers still turn and zoom.' : 'Tap a named edge or face, or a mark, to remove it.'); }); });
+    each('[data-srw]', function (b) { b.addEventListener('click', function () { ui.rm.what = b.getAttribute('data-srw'); sync(); draw(); }); });
+    on('bSRmSel', 'click', rmSel);
+    on('bSRm', 'click', doRm);
+    on('bSRmNo', 'click', function () { rmCancel(); sync(); draw(); toast('Nothing was removed.'); });
     on('bSNoGrav', 'click', function () { if (CFG.g) erase(1, function () { CFG.g = 0; }, 'Own weight removed.'); });
     on('toastS', 'click', function (e) { if (e.target && e.target.id === 'bSUndo') undoErase(); });
     on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });

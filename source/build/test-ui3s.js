@@ -762,6 +762,57 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     }
   }
 
+  // ---------- Q. Erase many at once: a box, or the selection; Loads, Supports or Both; Undo ----------
+  {
+    const nsel = (t) => t.ui().sels[t.ui().sf].length;
+    const pickSel = (t, f) => { t.click('[data-ms="select"]'); t.click('[data-sf="' + f + '"]'); t.frame(); };
+    const snapC = (t) => { const c = t.cfg(); return JSON.stringify([c.sup, c.loads.filter((l) => l.v), c.pts || [], c.psup || [], c.g]); };
+    const onC = (t, s) => t.doc.querySelector(s).classList.contains('on');
+    for (const id of IDS) {
+      let t = H.open({ hash: '#' + id }); await t.wait(10); t.frame();
+      const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
+      for (let i = 0; i < N; i++) { if (!t.api().visible(i)) continue; const s1 = t.api().screen(i); const d = -Math.hypot(s1[0] - 195, s1[1] - 260); if (n < 0 || d > best) { best = d; n = i; } }
+      const sp = t.api().screen(n);
+      for (const [f, dx, dy] of [['n', 0, 0], ['e', 3, 3], ['f', 6, 8]]) { pickSel(t, f); t.tapScreen(sp[0] + dx, sp[1] + dy); t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); }
+      pickSel(t, 'f'); t.click('.selClr'); t.click('[data-sw="box"]'); t.drag([sp[0] - 50, sp[1] - 50], [sp[0] + 50, sp[1] + 50]);
+      t.click('[data-ms="support"]'); t.click('[data-psup="fix"]');
+      const nps = t.cfg().psup.length, npl = t.cfg().pts.length, snap0 = snapC(t);
+      ok(nps > 0 && npl === 3, id + ': three picked loads and ' + nps + ' held faces to work on');
+      t.click('[data-ms="erase"]');
+      ok(onC(t, '[data-sew="tap"]') && onC(t, '[data-srw="both"]') && !t.hidden('bSRmSel') && t.hidden('bSRm'), id + ': Erase opens on Tap and Both, with On the selection');
+      // on the selection: the held faces and the loads on selected spots
+      t.click('#bSRmSel');
+      const want = t.text('bSRm');
+      ok(!t.hidden('bSRm') && new RegExp(nps + ' supports?').test(want) && /loads?/.test(want) && snapC(t) === snap0, id + ': the selection marks its loads and supports and removes nothing yet (' + want + ')');
+      t.frame(); if (id === 'roof') t.png('out/46-erase-sel-' + id + '.png');
+      t.click('#bSRm');
+      ok(t.cfg().psup.length === 0 && t.cfg().pts.length < npl && /^Removed/.test(toast(t)), id + ': Remove takes them (' + toast(t) + ')');
+      t.click('#bSUndo');
+      ok(snapC(t) === snap0, id + ': Undo brings all of it back');
+      // a box round the whole picture
+      t.click('[data-sew="box"]'); const [W, Hh] = t.size();
+      t.drag([2, 2], [W - 2, Hh - 2]);
+      const tb = t.text('bSRm');
+      const mS = /(\d+) supports?/.exec(tb), mL = /(\d+) loads?/.exec(tb);
+      ok(!t.hidden('bSRm') && mS && +mS[1] >= nps && mL && +mL[1] >= npl && snapC(t) === snap0, id + ': the box marks what is in view, the held faces and picked loads among them (' + tb + ')');
+      t.frame(); if (id === 'tank' || id === 'beam') t.png('out/47-erase-box-' + id + '.png');
+      t.click('[data-srw="sup"]'); ok(/^Remove \d+ supports?$/.test(t.text('bSRm')), id + ': Supports keeps only the supports (' + t.text('bSRm') + ')');
+      t.click('[data-srw="load"]'); ok(/^Remove \d+ loads?$/.test(t.text('bSRm')), id + ': Loads keeps only the loads (' + t.text('bSRm') + ')');
+      t.click('#bSRm');
+      ok(t.cfg().pts.length === 0 && t.cfg().psup.length === nps && JSON.stringify(t.cfg().sup) === JSON.stringify(JSON.parse(snap0)[0]), id + ': Loads removes the loads and leaves every support');
+      t.click('#bSUndo'); ok(snapC(t) === snap0, id + ': Undo again');
+      t.click('[data-srw="both"]'); t.drag([2, 2], [W - 2, Hh - 2]); t.click('#bSRm');
+      ok(t.cfg().pts.length === 0 && t.cfg().psup.length === 0, id + ': Both removes loads and supports');
+      t.click('#bSUndo'); ok(snapC(t) === snap0, id + ': and Undo brings them back');
+      // a small empty box finds nothing; Cancel clears a mark
+      t.drag([2, 2], [40, 40]);
+      ok(t.hidden('bSRm') && /There are no loads or supports/.test(toast(t)), id + ': an empty box finds nothing (' + toast(t) + ')');
+      t.click('#bSRmNo'); ok(t.hidden('bSRmNo'), id + ': Cancel clears it');
+      t.click('[data-sew="tap"]');
+      t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, id + ': solves afterwards: ' + t.errors.join(' | ') + ' ' + toast(t));
+      t.close();
+    }
+  }
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('STOPPED', e && e.stack || e); console.log(pass + ' passed, ' + (fail + 1) + ' failed'); process.exit(1); });

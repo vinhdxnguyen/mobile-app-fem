@@ -63,7 +63,7 @@
     if (c.water) { s.water.how = 'draft'; s.water.draft = DRAFT0; }
   }
   var S = defaults();
-  var ui = { wMore: false, on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, vec: [1, 1, 0], useVec: false, wat: null, val: { F: 2.5, M: 100, q: 50, p: 1 }, pw: false, wvec: [1, 0, 0], sel3: { on: 'p', way: 'tap', L: { p: [], m: [], f: [] } }, box3: null, result: null, fit: null, elastic: false, scale: 1, anim: 1,
+  var ui = { wMore: false, on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, vec: [1, 1, 0], useVec: false, wat: null, val: { F: 2.5, M: 100, q: 50, p: 1 }, pw: false, wvec: [1, 0, 0], sel3: { on: 'p', way: 'tap', L: { p: [], m: [], f: [] } }, box3: null, rm: { way: 'tap', what: 'both', items: null, src: '' }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
     modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, sc: null, ranges: {}, uLo: 0, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
   var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, em = null, pal, brand0 = '', rx0 = 0, ry0 = 0, rx1 = -1, ry1 = -1;
@@ -214,7 +214,7 @@
     return { zwl: zwl, draft: zwl - GEO.zk, steel: steel, top: top, ballast: ballast, buoy: B, masses: masses };
   }
   /* supports or loads changed: the result goes, the vibration modes of the free hull stay */
-  function changed() { ui.result = null; D = null; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view'; save(); sync(); draw(); }
+  function changed() { rmCancel(); ui.result = null; D = null; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view'; save(); sync(); draw(); }
 
   /* ---------- camera ---------- */
   function basis() {
@@ -480,6 +480,7 @@
       L3.p.forEach(function (k) { var v = SK.nodeV[keyIx[k]]; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.arc(sx(v), sy(v), 8, 0, 2 * PI); ctx.stroke(); });
       if (ui.box3) { var b3 = ui.box3; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.globalAlpha = 0.08; ctx.fillRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.globalAlpha = 1; ctx.setLineDash([]); }
     }
+    if (ui.mode === 'erase') drawRm(B);
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
       var ca = S.clip.axis, c1 = (ca + 1) % 3, c2 = (ca + 2) % 3, pd = 1.5;
@@ -610,6 +611,7 @@
   function setMode(m) {
     if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
     if (m === 'modes') { ui.result = null; setModeShape(); }
+    if (m !== ui.mode) { rmCancel(); ui.box3 = null; }
     ui.mode = m; sync(); draw(); resizeSoon();
   }
   /* share of the motion (weighted by steel mass) that is in the thin struts: near 1 when only the struts swing */
@@ -676,7 +678,7 @@
     if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
-    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : ui.mode === 'select' && ui.sel3.way === 'box' && !e.button ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
+    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : ((ui.mode === 'select' && ui.sel3.way === 'box') || (ui.mode === 'erase' && ui.rm.way === 'box')) && !e.button ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
     else anchor2();
     if (e.cancelable) e.preventDefault();
   }
@@ -698,7 +700,7 @@
     if (!(e.pointerId in ptrs)) return;
     delete ptrs[e.pointerId];
     var n = nPtr();
-    if (gest && gest.kind === 'box' && n === 0 && e.type !== 'pointercancel') { var bx = ui.box3; ui.box3 = null; if (gest.moved && bx) boxSel(bx); else tap(gest.x0, gest.y0); draw(); }
+    if (gest && gest.kind === 'box' && n === 0 && e.type !== 'pointercancel') { var bx = ui.box3; ui.box3 = null; if (gest.moved && bx) { if (ui.mode === 'erase') rmBox(bx); else boxSel(bx); } else tap(gest.x0, gest.y0); draw(); }
     else if (gest && (gest.kind === 'turn' || gest.kind === 'pan') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
     if (n === 0) { gest = null; if (ui.box3) { ui.box3 = null; draw(); } saveSoon(); }
     else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
@@ -793,6 +795,66 @@
     toast(n ? selN(t, n) + ' added. ' + selN(t, L.length) + ' selected.' : 'Nothing new lies fully inside the box.');
     sync(); draw();
   }
+  /* ---------- removing many loads and supports at once: those inside a box, or those on the selection ---------- */
+  function rmCancel() { ui.rm.items = null; ui.rm.src = ''; }
+  function rmList() {
+    var it = ui.rm.items; if (!it) return [];
+    return it.filter(function (x) {
+      if (ui.rm.what !== 'both' && ui.rm.what !== (x.k === 'sup' ? 'sup' : 'load')) return false;
+      return (x.k === 'sup' ? S.supports : x.k === 'load' ? S.loads : x.k === 'dl' ? S.dloads : S.floads).indexOf(x.q) >= 0;
+    });
+  }
+  function rmWords(L) {
+    var nl = 0, ns = 0; L.forEach(function (x) { if (x.k === 'sup') ns++; else nl++; });
+    var a = []; if (nl) a.push(nl + (nl === 1 ? ' load' : ' loads')); if (ns) a.push(ns + (ns === 1 ? ' support' : ' supports'));
+    return a.join(' and ');
+  }
+  function rmWhatWords() { return ui.rm.what === 'both' ? 'loads or supports' : ui.rm.what === 'sup' ? 'supports' : 'loads'; }
+  function rmSay(where) {
+    var L = rmList();
+    toast(L.length ? rmWords(L) + ' ' + where + '. Press Remove to take ' + (L.length === 1 ? 'it' : 'them') + ' away.' : 'There are no ' + rmWhatWords() + ' ' + where + '.' + ((S.gravity || S.water.on) && ui.rm.what !== 'sup' ? ' The own weight and the water are set with their own switches.' : ''));
+  }
+  function memPts(id) { var p = []; SK.axes.forEach(function (a) { if (a.member === id) p.push(a.v[0], a.v[1], a.v[2]); }); return p; }
+  function rmBox(bx) {
+    if (raf) drawNow();
+    var x0 = Math.min(bx[0], bx[2]), x1 = Math.max(bx[0], bx[2]), y0 = Math.min(bx[1], bx[3]), y1 = Math.max(bx[1], bx[3]), B = basis(), it = [];
+    function inB(v) { var x = sx(v), y = sy(v); return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
+    function nodeIn(key) { var i = keyIx[key]; return i !== undefined && !cutNode(i) && inB(SK.nodeV[i]); }
+    S.supports.forEach(function (q) { if (nodeIn(q.key)) it.push({ k: 'sup', q: q }); });
+    S.loads.forEach(function (q) { if (nodeIn(q.key)) it.push({ k: 'load', q: q }); });
+    S.dloads.forEach(function (q) { var id = memIx[q.member], m = M.members[id], p = id === undefined ? [] : memPts(id); if (p.length && p.every(inB) && !m.nodes.every(cutNode)) it.push({ k: 'dl', q: q }); });
+    S.floads.forEach(function (q) { var f = SK.faces[fIx[q.f]]; if (f && faceShown(f, B) && faceSeen(f) && f.v.every(inB)) it.push({ k: 'fl', q: q }); });
+    ui.rm.items = it; ui.rm.src = 'box'; rmSay('lie fully inside the box'); sync(); draw();
+  }
+  function rmSel() {
+    var L = ui.sel3.L;
+    if (!(L.p.length + L.m.length + L.f.length)) { toast('Nothing is selected for this. Use the Select tool to pick points, members or faces first, by tap or with a box.'); return; }
+    var it = [];
+    S.supports.forEach(function (q) { if (L.p.indexOf(q.key) >= 0) it.push({ k: 'sup', q: q }); });
+    S.loads.forEach(function (q) { if (L.p.indexOf(q.key) >= 0) it.push({ k: 'load', q: q }); });
+    S.dloads.forEach(function (q) { if (L.m.indexOf(q.member) >= 0) it.push({ k: 'dl', q: q }); });
+    S.floads.forEach(function (q) { if (L.f.indexOf(q.f) >= 0) it.push({ k: 'fl', q: q }); });
+    ui.rm.items = it; ui.rm.src = 'sel'; rmSay('are on the selection'); sync(); draw();
+  }
+  function doRm() {
+    var L = rmList(); if (!L.length) { rmCancel(); sync(); draw(); return; }
+    var w = rmWords(L), before = snap3(), gone = L.map(function (x) { return x.q; });
+    function keep(q) { return gone.indexOf(q) < 0; }
+    S.supports = S.supports.filter(keep); S.loads = S.loads.filter(keep); S.dloads = S.dloads.filter(keep); S.floads = S.floads.filter(keep);
+    removed('Removed ' + w + '.', before);
+  }
+  /* what Remove would take, in the load colour */
+  function drawRm(B) {
+    var L = rmList(); if (!L.length) return;
+    ctx.strokeStyle = pal.load; ctx.fillStyle = pal.load; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+    L.forEach(function (x) {
+      if (x.k === 'fl') { var f = SK.faces[fIx[x.q.f]]; if (!f) return; ctx.beginPath(); f.v.forEach(function (v, j) { if (j) ctx.lineTo(sx(v), sy(v)); else ctx.moveTo(sx(v), sy(v)); }); ctx.closePath(); ctx.globalAlpha = 0.38; ctx.fill(); ctx.globalAlpha = 1; ctx.lineWidth = 1.4; ctx.stroke(); return; }
+      if (x.k === 'dl') { var id = memIx[x.q.member]; ctx.lineWidth = 7; ctx.globalAlpha = 0.5; SK.axes.forEach(function (a) { if (a.member === id) { ctx.beginPath(); ctx.moveTo(sx(a.v[0]), sy(a.v[0])); ctx.lineTo(sx(a.v[1]), sy(a.v[1])); ctx.lineTo(sx(a.v[2]), sy(a.v[2])); ctx.stroke(); } }); ctx.globalAlpha = 1; return; }
+      var i = keyIx[x.q.key]; if (i === undefined) return; var v = SK.nodeV[i];
+      ctx.strokeStyle = pal.halo; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(sx(v), sy(v), 12, 0, 2 * PI); ctx.stroke(); ctx.strokeStyle = pal.load; ctx.lineWidth = 2.6; ctx.stroke();
+    });
+    if (ui.box3) { var b3 = ui.box3; ctx.strokeStyle = pal.accent; ctx.fillStyle = pal.accent; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.setLineDash([]); }
+  }
   /* pressure or wind on a face: what it takes, in kPa */
   function windOn(q) { var f = SK.faces[fIx[q.f]]; return FEM3.facePress(f.g, q.val, q.d || null); }
   function presTxt(v) { var a = Math.abs(v) * 1e3, p3 = function (x) { return x >= 1000 ? String(Math.round(x)) : String(+x.toPrecision(3)); }; return a >= 1e6 ? p3(a / 1e6) + ' MPa' : a >= 1e3 ? p3(a / 1e3) + ' kPa' : p3(a) + ' Pa'; }
@@ -886,16 +948,17 @@
     }
     if (ui.mode === 'erase') {
       n = nearNode(x, y, function (i) { var k = M.nodes[i].key; return S.loads.some(function (q) { return q.key === k; }) || S.supports.some(function (q) { return q.key === k; }); });
+      var before = snap3();
       if (n >= 0) {
         key = M.nodes[n].key;
-        if (S.loads.some(function (q) { return q.key === key; })) { S.loads = S.loads.filter(function (q) { return q.key !== key; }); toast('Loads removed from ' + lower(M.nodes[n].name) + '.'); }
-        else { S.supports = S.supports.filter(function (q) { return q.key !== key; }); toast('Supports removed from ' + lower(M.nodes[n].name) + '.'); }
-        changed(); return;
+        if (S.loads.some(function (q) { return q.key === key; })) { S.loads = S.loads.filter(function (q) { return q.key !== key; }); removed('Loads removed from ' + lower(M.nodes[n].name) + '.', before); }
+        else { S.supports = S.supports.filter(function (q) { return q.key !== key; }); removed('Supports removed from ' + lower(M.nodes[n].name) + '.', before); }
+        return;
       }
       fk = faceHit(x, y, function (f) { return S.floads.some(function (q) { return q.f === f.key; }); });
-      if (fk >= 0) { S.floads = S.floads.filter(function (q) { return q.f !== SK.faces[fk].key; }); toast('Pressure removed from a face of ' + lower(M.members[SK.faces[fk].member].name) + '.'); changed(); return; }
+      if (fk >= 0) { S.floads = S.floads.filter(function (q) { return q.f !== SK.faces[fk].key; }); removed('Pressure removed from a face of ' + lower(M.members[SK.faces[fk].member].name) + '.', before); return; }
       m = nearMember(x, y, function (id) { return S.dloads.some(function (q) { return memIx[q.member] === id; }); });
-      if (m >= 0) { S.dloads = S.dloads.filter(function (q) { return memIx[q.member] !== m; }); toast('Line load removed from ' + lower(M.members[m].name) + '.'); changed(); return; }
+      if (m >= 0) { S.dloads = S.dloads.filter(function (q) { return memIx[q.member] !== m; }); removed('Line load removed from ' + lower(M.members[m].name) + '.', before); return; }
       toast('Tap a support or a load to remove it.'); return;
     }
     n = nearNode(x, y); if (n < 0) return;
@@ -910,11 +973,20 @@
   function sameDir(a, b) { var x = ldir(a), y = ldir(b); return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]) < 1e-9; }
 
   /* ---------- panels ---------- */
-  function toast(msg, kind, ms) {
-    var t = $('toast3'); if (!ui.on) return; t.textContent = msg; t.className = kind || ''; t.hidden = false;
+  function toast(msg, kind, ms, undo) {
+    var t = $('toast3'); if (!ui.on) return; undo3 = null; t.textContent = ''; t.className = (kind || '') + (undo ? ' act' : ''); t.hidden = false;
+    if (undo) { var a = document.createElement('span'), b = document.createElement('button'); a.textContent = msg; b.id = 'b3Undo'; b.textContent = 'Undo'; t.appendChild(a); t.appendChild(b); undo3 = undo; }
+    else t.textContent = msg;
     clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
   }
-  function hideToast() { clearTimeout(toastTimer); var t = $('toast3'); if (t) t.hidden = true; }
+  function hideToast() { clearTimeout(toastTimer); undo3 = null; var t = $('toast3'); if (t) t.hidden = true; }
+  /* what was there before a removal, so the Undo in its message can bring it back */
+  var undo3 = null;
+  function snap3() { return JSON.stringify({ supports: S.supports, loads: S.loads, dloads: S.dloads, floads: S.floads, gravity: S.gravity, water: S.water.on }); }
+  function removed(msg, before) {
+    changed();
+    toast(msg, '', 7000, function () { var q = JSON.parse(before); S.supports = q.supports; S.loads = q.loads; S.dloads = q.dloads; S.floads = q.floads; S.gravity = q.gravity; S.water.on = q.water; changed(); syncWater(); toast('Brought back.'); });
+  }
   function sync() {
     if (ui.rg) ui.rg.sync();
     each('#tools3 button[data-m3]', function (b) { b.classList.toggle('on', b.getAttribute('data-m3') === ui.mode); });
@@ -923,6 +995,11 @@
     each('[data-f3]', function (b) { b.classList.toggle('on', b.getAttribute('data-f3') === ui.sel3.on); });
     each('[data-w3]', function (b) { b.classList.toggle('on', b.getAttribute('data-w3') === ui.sel3.way); });
     var nSel = selList().length; $('sel3Txt').textContent = selLine(); $('sel3Txt').className = nSel ? 'resmax' : 'hint'; $('b3SelClr').hidden = !nSel;
+    each('[data-e3w]', function (b) { b.classList.toggle('on', b.getAttribute('data-e3w') === ui.rm.way); });
+    each('[data-r3w]', function (b) { b.classList.toggle('on', b.getAttribute('data-r3w') === ui.rm.what); });
+    var rl = rmList(), L3s = ui.sel3.L;
+    $('e3Hint').textContent = ui.rm.items ? (rl.length ? rmWords(rl) + (ui.rm.src === 'box' ? ' inside the box' : ' on the selection') : 'No ' + rmWhatWords() + ' there') : ui.rm.way === 'box' ? 'Drag a box round the loads and supports to remove.' : 'Tap a support or a load to remove it.';
+    $('b3RmSel').hidden = !(L3s.p.length + L3s.m.length + L3s.f.length); $('b3Rm').hidden = !rl.length; $('b3Rm').textContent = 'Remove ' + rmWords(rl); $('b3RmNo').hidden = !ui.rm.items;
     var nP = selList('p').length; $('b3SupSel').hidden = !nP; $('b3SupSel').textContent = 'Put on the ' + (nP === 1 ? 'selected point' : nP + ' selected points');
     $('t3Mesh').classList.toggle('on', S.mesh);
     var cl = S.clip, sl = $('clip3Pos');
@@ -1145,7 +1222,11 @@
       '<div id="vec3" class="crow" hidden><span class="hint">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="v3' + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="v3Comp"></span></div>' +
       '<div id="wind3" class="crow" hidden><span class="hint">Wind blows along</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="w3v' + i + '" type="number" inputmode="decimal" step="any" aria-label="Wind direction ' + a + '"></label>'; }).join('') +
       '<label class="val"><input id="w3Spd" type="number" inputmode="decimal" step="any" min="0" aria-label="Wind speed"><span>m/s</span></label><span class="hint" id="w3Txt"></span></div>' +
-      '<div id="o3Erase" class="orow" hidden><span class="hint">Tap a support or a load to remove it.</span><button id="b3ClearAll" class="chip">Remove all</button></div>' +
+      '<div id="o3Erase" class="orow" hidden>' +
+      '<div class="seg" role="group" aria-label="How to erase"><button data-e3w="tap">Tap</button><button data-e3w="box">Box</button></div>' +
+      '<div class="seg" role="group" aria-label="What to remove"><button data-r3w="load">Loads</button><button data-r3w="sup">Supports</button><button data-r3w="both">Both</button></div>' +
+      '<span class="hint" id="e3Hint">Tap a support or a load to remove it.</span>' +
+      '<button id="b3RmSel" class="chip" hidden>On the selection</button><button id="b3Rm" class="chip danger" hidden></button><button id="b3RmNo" class="chip" hidden>Cancel</button><button id="b3ClearAll" class="chip">Remove all</button></div>' +
       '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="rg3RangeBtn" class="chip" hidden>Range</button><button id="b3Details" class="chip">Details</button></div>' + FEMRange.rowHtml('rg3') +
       '<div id="o3Modes" class="orow" hidden><div class="stepper"><button id="b3ModePrev" aria-label="Previous mode">&#8249;</button><span id="res3Mode" class="w3"></span><button id="b3ModeNext" aria-label="Next mode">&#8250;</button></div>' +
@@ -1305,10 +1386,16 @@
     inp.addEventListener('input', function () { var v = parseFloat(inp.value); ui.val[ui.kind] = isFinite(v) && v > 0 && v <= 1e6 ? v : 0; });
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') inp.blur(); });
     $('t3Grav').addEventListener('click', function () { if (S.water.on) { toast('In the water the weight of the steel, topside and ballast is always a load.'); return; } S.gravity = !S.gravity; toast(S.gravity ? 'The weight of the steel is now a load.' : 'The weight of the steel is left out.'); changed(); });
+    each('[data-e3w]', function (b) { b.addEventListener('click', function () { ui.rm.way = b.getAttribute('data-e3w'); rmCancel(); sync(); draw(); toast(ui.rm.way === 'box' ? 'Drag a box: the loads and supports fully inside it are marked, and Remove takes them away. Two fingers still move and zoom.' : 'Tap a support or a load to remove it.'); }); });
+    each('[data-r3w]', function (b) { b.addEventListener('click', function () { ui.rm.what = b.getAttribute('data-r3w'); sync(); draw(); }); });
+    $('b3RmSel').addEventListener('click', rmSel);
+    $('b3Rm').addEventListener('click', doRm);
+    $('b3RmNo').addEventListener('click', function () { rmCancel(); sync(); draw(); toast('Nothing was removed.'); });
+    $('toast3').addEventListener('click', function (e) { if (e.target && e.target.id === 'b3Undo' && undo3) { var u = undo3; hideToast(); u(); } });
     $('b3ClearAll').addEventListener('click', function () {
       if (!(S.supports.length + S.loads.length + S.dloads.length + S.floads.length) && !S.gravity && !S.water.on) { toast('There is nothing to remove.'); return; }
       if (!again(this, 'Tap again to remove all')) return;
-      S.supports = []; S.loads = []; S.dloads = []; S.floads = []; S.gravity = false; S.water.on = false; toast('All supports and loads removed.'); changed();
+      var before = snap3(); S.supports = []; S.loads = []; S.dloads = []; S.floads = []; S.gravity = false; S.water.on = false; removed('All supports and loads removed.', before);
     });
     $('b3ScaleDown').addEventListener('click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
     $('b3ScaleUp').addEventListener('click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });

@@ -659,6 +659,103 @@ function near(a, b, tol) { return Math.abs(a - b) <= tol; }
   ok(t.ui().mode === 'result' && near(RL.ry, 2 * 3 + 2 * 4 + 10, 1e-3) && near(RL.rx, 0, 1e-6), 'N sketch: the clamp takes 2 x 7 + 2 x 5 kN', JSON.stringify(RL));
   ok(t.errors.length === 0, 'N sketch: no errors', t.errors);
   t.close();
+  // ---------- O. Erase many at once: a box, or the selection; Loads, Supports or Both; Undo ----------
+  for (const ex of ['cantilever', 'portal', 'ring']) {
+    t = open();
+    await t.wait(120);
+    t.click('#bMenu'); t.click('[data-ex="' + ex + '"]');
+    const n0 = { s: t.S().supports.length, p: t.S().ploads.length, d: t.S().dloads.length, m: t.S().prims.length };
+    // add a surface load on every member so each example has all three kinds
+    t.click('#tools button[data-mode="select"]'); t.click('[data-sel="member"]'); t.click('[data-way="box"]');
+    t.drag(t.w2s([-9, -9]), t.w2s([9, 9]));
+    t.click('#tools button[data-mode="load"]'); t.click('[data-kind="surface"]'); t.click('[data-dir="down"]'); t.setInput('loadVal', 2); t.click('#bLoadSel');
+    const nd = t.S().dloads.length;
+    ok(nd >= 1 && n0.s >= 1 && n0.p >= 1, 'O ' + ex + ': has supports, point loads and surface loads', JSON.stringify(n0) + nd);
+    t.click('#tools button[data-mode="erase"]');
+    const on = (sel) => t.doc.querySelector(sel).classList.contains('on');
+    ok(on('[data-ew="tap"]') && on('[data-rw="both"]') && t.hidden('bRm') && t.hidden('bRmNo') && !t.hidden('bRmSel'), 'O ' + ex + ': Erase row starts on Tap and Both, with On the selection', t.text('eraseHint'));
+    t.click('[data-ew="box"]');
+    t.drag(t.w2s([-9, -9]), t.w2s([9, 9]));
+    const all = n0.s + n0.p + nd;
+    ok(!t.hidden('bRm') && t.S().supports.length === n0.s && /Remove \d+ loads? and \d+ supports?/.test(t.text('bRm')), 'O ' + ex + ': the box marks them and removes nothing yet', t.text('bRm'));
+    t.png('out/44-erase-box-' + ex + '.png');
+    t.click('[data-rw="sup"]');
+    ok(t.text('bRm') === 'Remove ' + n0.s + ' support' + (n0.s === 1 ? '' : 's'), 'O ' + ex + ': Supports keeps only the supports', t.text('bRm'));
+    t.click('[data-rw="load"]');
+    t.click('#bRm');
+    ok(t.S().ploads.length === 0 && t.S().dloads.length === 0 && t.S().supports.length === n0.s && t.S().prims.length === n0.m && /Removed/.test(t.text('toastText')), 'O ' + ex + ': Loads removes every load and keeps the supports and members', t.text('toastText'));
+    ok(t.hidden('bRm') && t.hidden('bRmNo'), 'O ' + ex + ': nothing is marked after Remove');
+    t.click('#toastBtn');
+    ok(t.S().ploads.length === n0.p && t.S().dloads.length === nd, 'O ' + ex + ': Undo in the note brings the loads back');
+    t.click('[data-rw="both"]'); t.drag(t.w2s([-9, -9]), t.w2s([9, 9])); t.click('#bRm');
+    ok(t.S().ploads.length + t.S().dloads.length + t.S().supports.length === 0 && t.S().prims.length === n0.m, 'O ' + ex + ': Both removes all ' + all + ', the members stay');
+    t.click('#bUndo');
+    ok(t.S().supports.length === n0.s && t.S().ploads.length === n0.p && t.S().dloads.length === nd, 'O ' + ex + ': the Undo button brings all back');
+    // an empty box says so; Cancel clears the mark
+    t.drag(t.w2s([20, 20]), t.w2s([21, 21]));
+    ok(t.hidden('bRm') && /no loads or supports/.test(t.text('toastText')), 'O ' + ex + ': an empty box finds nothing', t.text('toastText'));
+    t.click('#bRmNo'); ok(t.hidden('bRmNo'), 'O ' + ex + ': Cancel clears it');
+    // on the selection: every member and point selected removes everything
+    t.click('#tools button[data-mode="select"]'); t.click('[data-sel="point"]'); t.drag(t.w2s([-9, -9]), t.w2s([9, 9]));
+    t.click('#tools button[data-mode="erase"]'); t.click('#bRmSel');
+    ok(!t.hidden('bRm') && t.text('bRm') === 'Remove ' + t.text('bRm').slice(7) && /Remove/.test(t.text('bRm')), 'O ' + ex + ': On the selection marks them', t.text('bRm'));
+    t.click('#bRm');
+    ok(t.S().ploads.length + t.S().dloads.length + t.S().supports.length === 0, 'O ' + ex + ': and Remove takes them', JSON.stringify([t.S().supports, t.S().ploads, t.S().dloads]));
+    t.click('#bUndo'); t.click('#bSolve');
+    ok(t.ui().mode === 'result', 'O ' + ex + ': after Undo it still solves');
+    // a tap in Box way still erases one thing
+    t.click('#tools button[data-mode="erase"]');
+    const sp = t.S().supports[0]; t.tapWorld([sp.x, sp.y]);
+    ok(t.S().supports.length === n0.s - 1 || /again/.test(t.text('toastText')) || t.S().ploads.length < n0.p, 'O ' + ex + ': a tap in Box way still erases', t.text('toastText'));
+    ok(t.errors.length === 0, 'O ' + ex + ': no errors', t.errors);
+    t.close();
+  }
+  // portal: the selection removes only what is on it
+  t = open();
+  await t.wait(120);
+  t.click('#bMenu'); t.click('[data-ex="portal"]');
+  t.click('#tools button[data-mode="select"]'); t.click('[data-sel="member"]'); t.tapWorld([0, 1.5]); t.tapWorld([5, 1.5]); t.tapWorld([2.5, 3]);
+  t.click('#tools button[data-mode="load"]'); t.click('[data-kind="surface"]'); t.click('[data-dir="down"]'); t.setInput('loadVal', 2); t.click('#bLoadSel');
+  ok(t.S().dloads.length === 3, 'O portal: a load on each of the three members');
+  t.click('#tools button[data-mode="select"]'); t.click('#bSelClr'); t.tapWorld([2.5, 3]); t.click('[data-sel="point"]'); t.tapWorld([0, 0]);
+  t.click('#tools button[data-mode="erase"]'); t.click('#bRmSel');
+  ok(t.text('bRm') === 'Remove 1 load and 1 support', 'O portal: the beam load and the left support', t.text('bRm'));
+  t.click('#bRm');
+  ok(t.S().dloads.length === 2 && t.S().dloads.every((d) => d.prim !== 2) && t.S().supports.length === 1 && t.S().supports[0].x === 5 && t.S().ploads.length === 1, 'O portal: the rest stays', JSON.stringify([t.S().dloads, t.S().supports]));
+  t.click('#bSelClr'); t.click('#tools button[data-mode="erase"]');
+  ok(t.hidden('bRmSel'), 'O On the selection hides with nothing selected');
+  t.close();
+  // cantilever: a load on one span is on a selection of that span, not of the other
+  t = open();
+  await t.wait(120);
+  t.click('#bMenu'); t.click('[data-ex="cantilever"]');
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="rollerY"]'); t.tapWorld([2, 0]);
+  t.click('#tools button[data-mode="select"]'); t.click('[data-sel="span"]'); t.tapWorld([3, 0]);
+  t.click('#tools button[data-mode="load"]'); t.click('[data-kind="surface"]'); t.click('[data-dir="down"]'); t.setInput('loadVal', 3); t.click('#bLoadSel');
+  t.click('#tools button[data-mode="select"]'); t.click('#bSelClr'); t.tapWorld([1, 0]);
+  t.click('#tools button[data-mode="erase"]'); t.click('#bRmSel');
+  ok(t.hidden('bRm') && /no loads or supports/.test(t.text('toastText')), 'O cantilever: the inner span carries nothing', t.text('toastText'));
+  t.click('#tools button[data-mode="select"]'); t.tapWorld([3, 0]);
+  t.click('#tools button[data-mode="erase"]'); t.click('#bRmSel');
+  ok(t.text('bRm') === 'Remove 1 load', 'O cantilever: both spans selected take the outer load', t.text('bRm'));
+  t.click('#bRm'); ok(t.S().dloads.length === 0, 'O cantilever: removed');
+  ok(t.errors.length === 0, 'O selection: no errors', t.errors);
+  t.close();
+  // a hand-drawn L: box round the corner takes the load there, not the clamp at the foot
+  t = open();
+  await t.wait(120);
+  t.strokeWorld(wobble([[0.03, 0.04], [-0.02, 2.96]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  t.strokeWorld(wobble([[0.02, 3.03], [3.96, 2.97]], 0.05, 30)); t.clickText('#fitBtns', 'Straighten');
+  t.click('#tools button[data-mode="support"]'); t.click('[data-sup="clamp"]'); t.tapWorld([0, 0]);
+  t.click('#tools button[data-mode="load"]'); t.click('[data-kind="point"]'); t.click('[data-dir="down"]'); t.setInput('loadVal', 5); t.tapWorld([4, 3]); t.tapWorld([0, 3]);
+  ok(t.S().ploads.length === 2, 'O sketch: two point loads', JSON.stringify(t.S().ploads));
+  t.click('#tools button[data-mode="erase"]'); t.click('[data-ew="box"]'); t.drag(t.w2s([-0.5, 2.5]), t.w2s([4.5, 3.5]));
+  ok(t.text('bRm') === 'Remove 2 loads', 'O sketch: the box takes both loads', t.text('bRm'));
+  t.png('out/45-erase-sketch.png');
+  t.click('#bRm');
+  ok(t.S().ploads.length === 0 && t.S().supports.length === 1 && t.S().prims.length === 2, 'O sketch: loads gone, clamp and members stay');
+  ok(t.errors.length === 0, 'O sketch: no errors', t.errors);
+  t.close();
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('TEST CRASH', e); process.exit(2); });

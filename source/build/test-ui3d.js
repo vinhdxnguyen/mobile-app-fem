@@ -795,6 +795,60 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     }
   }
 
+  // ---------- Y. Erase many at once: a box, or the selection; Loads, Supports or Both; Undo ----------
+  {
+    const snap = (t) => JSON.stringify([t.S().supports, t.S().loads, t.S().dloads, t.S().floads, t.S().gravity, t.S().water.on]);
+    const onC = (t, s) => t.doc.querySelector(s).classList.contains('on');
+    for (const c of ['thrust', 'blocks', 'waves']) {
+      let t = open(O({ hash: '#floater' })); await t.wait(120); t.click('#b3Menu'); t.click('[data-c3="' + c + '"]'); t.click('[data-x3]'); t.frame();
+      const api = t.api(), M = () => api.model(), SK = () => api.skin();
+      // wind on the faces in view, and a line load on a pontoon
+      t.click('[data-m3="select"]'); t.click('[data-f3="f"]'); t.click('[data-w3="box"]'); t.drag([5, 5], [t.W - 5, t.H - 5]);
+      t.click('[data-m3="load"]'); t.click('[data-k3="p"]'); t.click('[data-pw="1"]'); t.setInput('w3Spd', '40'); t.click('#b3Apply');
+      const pm = M().members.find((m) => m.type === 'pon');
+      t.click('[data-m3="select"]'); t.click('[data-f3="m"]'); t.click('[data-w3="tap"]');
+      const axl = SK().axes.filter((a) => a.member === pm.id), ap = api.screen(axl[axl.length >> 1].v[1]); t.tapScreen(ap[0], ap[1]);
+      t.click('[data-m3="load"]'); t.click('[data-k3="q"]'); t.setInput('load3Val', '20'); t.click('[data-d3="2-"]'); t.click('#b3Apply');
+      const memKey = t.ui().sel3.L.m[0];
+      if (!t.S().supports.length) { ['c1:0', 'c2:0', 'c3:0'].forEach((k) => t.S().supports.push({ key: k, type: 'water' })); t.S().supports.push({ key: 'c1:2', type: 'hold' }); }
+      if (!t.S().loads.length) { t.S().loads.push({ key: 'c1:6', kind: 'F', axis: 0, val: 1 }); }
+      t.click('[data-m3="view"]'); t.click('[data-m3="erase"]'); t.frame();
+      const s0 = snap(t), ns = t.S().supports.length, nl = t.S().loads.length + t.S().dloads.length + t.S().floads.length;
+      ok('Y ' + c + ': has supports, point loads, a line load and face loads', ns > 0 && t.S().loads.length > 0 && t.S().dloads.length > 0 && t.S().floads.length > 100);
+      ok('Y ' + c + ': Erase opens on Tap and Both, with On the selection', onC(t, '[data-e3w="tap"]') && onC(t, '[data-r3w="both"]') && !t.hidden('b3RmSel') && t.hidden('b3Rm'));
+      // a box round the whole floater
+      t.click('[data-e3w="box"]'); const az = t.cam().az; t.drag([5, 5], [t.W - 5, t.H - 5]);
+      ok('Y ' + c + ': the box marks them all and turns nothing', t.text('b3Rm') === 'Remove ' + nl + ' loads and ' + ns + ' support' + (ns === 1 ? '' : 's') && snap(t) === s0 && t.cam().az === az, t.text('b3Rm') + ' vs ' + nl + '/' + ns);
+      t.frame(); if (c === 'waves') t.png('out/48-erase-box-floater.png');
+      t.click('[data-r3w="sup"]'); ok('Y ' + c + ': Supports keeps only the supports', t.text('b3Rm') === 'Remove ' + ns + ' support' + (ns === 1 ? '' : 's'));
+      t.click('[data-r3w="load"]'); t.click('#b3Rm');
+      ok('Y ' + c + ': Loads takes every load and leaves the supports', t.S().loads.length + t.S().dloads.length + t.S().floads.length === 0 && t.S().supports.length === ns && /^Removed \d+ loads\.Undo$/.test(t.text('toast3')), t.text('toast3'));
+      t.click('#b3Undo'); ok('Y ' + c + ': Undo brings them back', snap(t) === s0 && /Brought back/.test(t.text('toast3')));
+      t.click('[data-r3w="both"]'); t.drag([5, 5], [t.W - 5, t.H - 5]); t.click('#b3Rm');
+      ok('Y ' + c + ': Both takes loads and supports', t.S().supports.length + t.S().loads.length + t.S().dloads.length + t.S().floads.length === 0);
+      t.click('#b3Undo'); ok('Y ' + c + ': and Undo brings all back', snap(t) === s0);
+      t.drag([5, 5], [40, 40]); ok('Y ' + c + ': an empty box finds nothing', t.hidden('b3Rm') && /There are no loads or supports/.test(t.text('toast3')), t.text('toast3'));
+      t.click('#b3RmNo'); ok('Y ' + c + ': Cancel clears it', t.hidden('b3RmNo'));
+      // on the selection: a support point and the pontoon
+      const sk = t.S().supports[0].key;
+      t.click('[data-m3="select"]'); t.click('[data-f3="f"]'); t.click('#b3SelClr'); t.click('[data-f3="p"]'); if (!t.hidden('b3SelClr')) t.click('#b3SelClr'); t.click('[data-w3="tap"]'); t.tapNode(sk);
+      t.click('[data-m3="erase"]'); t.click('#b3RmSel');
+      const nAt = t.S().supports.filter((q) => q.key === sk).length + t.S().loads.filter((q) => q.key === sk).length, dAt = t.S().dloads.filter((q) => q.member === memKey).length;
+      ok('Y ' + c + ': the selection marks what is on its point and the pontoon', !t.hidden('b3Rm') && /Remove/.test(t.text('b3Rm')) && nAt + dAt >= 2, t.text('b3Rm') + ' ' + nAt + ' ' + dAt);
+      t.click('#b3Rm');
+      ok('Y ' + c + ': Remove takes only those', !t.S().supports.some((q) => q.key === sk) && !t.S().dloads.some((q) => q.member === memKey) && t.S().floads.length > 100 && t.S().supports.length === ns - t.S().supports.length * 0 - JSON.parse(s0)[0].filter((q) => q.key === sk).length, JSON.stringify(t.S().supports));
+      t.click('#b3Undo'); ok('Y ' + c + ': Undo again', snap(t) === s0);
+      // Remove all and a single tap can be taken back too
+      t.click('#b3ClearAll'); t.click('#b3ClearAll');
+      ok('Y ' + c + ': Remove all', t.S().supports.length + t.S().floads.length === 0 && !t.S().water.on);
+      t.click('#b3Undo'); ok('Y ' + c + ': Undo after Remove all brings the water back too', snap(t) === s0);
+      t.click('[data-e3w="tap"]'); t.tapNode(sk); ok('Y ' + c + ': a tap still erases, with Undo', snap(t) !== s0 && !!t.doc.getElementById('b3Undo'));
+      t.click('#b3Undo'); ok('Y ' + c + ': and is brought back', snap(t) === s0);
+      t.click('[data-m3="view"]'); t.click('#b3Solve'); await t.wait(50);
+      ok('Y ' + c + ': it solves afterwards', !!t.ui().result && t.errors.length === 0, t.text('toast3') + t.errors.join('|'));
+      t.close();
+    }
+  }
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('test run failed', e); process.exit(1); });

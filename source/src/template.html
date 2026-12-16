@@ -65,7 +65,14 @@
       <button id="bLoadSel" class="chip" hidden></button>
     </div>
     <div id="vec2" class="orow" hidden><span class="hint">Direction</span><label class="val vec"><span>x</span><input id="v2x" type="number" inputmode="decimal" step="any" aria-label="Direction vector x"></label><label class="val vec"><span>y</span><input id="v2y" type="number" inputmode="decimal" step="any" aria-label="Direction vector y"></label><span class="hint" id="v2Comp"></span></div>
-    <div id="oErase" class="orow" hidden><span class="hint">Tap a line, circle, support or load to remove it.</span><button id="bClearAll" class="chip danger">Clear all</button></div>
+    <div id="oErase" class="orow" hidden>
+      <div class="seg" role="group" aria-label="How to erase"><button data-ew="tap">Tap</button><button data-ew="box">Box</button></div>
+      <div class="seg" role="group" aria-label="What to remove"><button data-rw="load">Loads</button><button data-rw="sup">Supports</button><button data-rw="both">Both</button></div>
+      <span class="hint" id="eraseHint">Tap a line, circle, support or load to remove it.</span>
+      <button id="bRmSel" class="chip" hidden>On the selection</button>
+      <button id="bRm" class="chip danger" hidden></button><button id="bRmNo" class="chip" hidden>Cancel</button>
+      <button id="bClearAll" class="chip danger">Clear all</button>
+    </div>
     <div id="oResult" class="orow" hidden>
       <select id="resField" class="rfield" aria-label="Result to show"></select>
       <span class="resmax" id="resMax"></span>
@@ -101,6 +108,7 @@
     <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on.</li>
+    <li><b>Erase</b>: tap a line, support or load to remove it. Choose Box and drag a box round many, or press On the selection, then pick Loads, Supports or Both and press Remove. Undo brings them back.</li>
     <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour. The list beside the result picks what the colour shows: the movement, or a stress in the members.</li>
     <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density below and ignores the loads. It also works with no supports.</li>
   </ol>
