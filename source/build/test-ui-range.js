@@ -26,6 +26,16 @@ async function until(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 < (
   change(t, 'resField', 'bend');
   ok(!t.hidden('rgRangeBtn') && t.hidden('rgRange'), '2D the Range button shows, the row stays closed');
   t.click('#rgRangeBtn'); ok(!t.hidden('rgRange') && t.doc.getElementById('rgMax').value === '205.9', '2D the range row opens with the full range', t.doc.getElementById('rgMax').value);
+  ok(t.doc.getElementById('rgRange').tagName === 'FORM' && t.doc.getElementById('rgApply').type === 'submit' && t.doc.getElementById('rgMin').getAttribute('enterkeyhint') === 'go', '2D the row is a form: Apply and the Go key both apply it');
+  // typed with no change event, Apply applies it; Go on the keyboard (a form submit) too; a minus and a comma are read
+  t.doc.getElementById('rgMin').value = '\u221250'; t.doc.getElementById('rgMax').value = '150,5'; t.click('#rgApply');
+  ok(JSON.stringify(t.ui().ranges.bend) === JSON.stringify([-50e6, 150.5e6]), '2D Apply sets the range, reading a long minus and a decimal comma', JSON.stringify(t.ui().ranges.bend));
+  t.doc.getElementById('rgMin').value = '-20'; t.doc.getElementById('rgMax').value = '60';
+  const ev = new t.win.Event('submit', { bubbles: true, cancelable: true }); t.doc.getElementById('rgRange').dispatchEvent(ev);
+  ok(ev.defaultPrevented && JSON.stringify(t.ui().ranges.bend) === JSON.stringify([-20e6, 60e6]), '2D the Go key applies it and the page does not reload', JSON.stringify(t.ui().ranges.bend));
+  t.doc.getElementById('rgMin').value = '90'; t.doc.getElementById('rgMax').value = '10'; t.click('#rgApply');
+  ok(/has to be above/.test(t.text('toastText')) && t.doc.getElementById('rgMin').value === '-20' && JSON.stringify(t.ui().ranges.bend) === JSON.stringify([-20e6, 60e6]), '2D Apply refuses a range the wrong way round and refills the boxes', t.text('toastText'));
+  t.click('#rgFull'); ok(!t.ui().ranges.bend, '2D Full range clears it');
   // pixel colours along the member: beyond a range set by hand the colour no longer changes
   const cv = t.doc.getElementById('cv'), g = cv.getContext('2d');
   const px = (x) => { const el = t.ui().result.elems.find((e) => e.sm.some((q) => Math.abs(q[0] - x) < 0.06)), q = el.sm.reduce((a, c) => (Math.abs(c[0] - x) < Math.abs(a[0] - x) ? c : a)), sc = t.ui().scale * t.ui().anim, s = t.w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]); return Array.from(g.getImageData(Math.round(s[0] * 2), Math.round(s[1] * 2), 1, 1).data).slice(0, 3).join(); };

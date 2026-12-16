@@ -28,12 +28,11 @@ var FEMRange = (function () {
     var a = ctx.measureText(lo).width, b = ctx.measureText(hi).width, z = ctx.measureText('0').width / 2;
     return x0 + a + 6 < zx - z && zx + z < x0 + w - b - 6;
   }
-  function rowHtml(p) {
-    return '<div id="' + p + 'Range" class="orow rrow" hidden>' +
-      '<label class="rr"><span>Unit</span><select id="' + p + 'Unit" aria-label="Unit of the result"></select></label>' +
-      '<label class="rr"><span>From</span><input id="' + p + 'Min" type="number" inputmode="decimal" step="any" aria-label="Value at the first colour"></label>' +
-      '<label class="rr"><span>to</span><input id="' + p + 'Max" type="number" inputmode="decimal" step="any" aria-label="Value at the last colour"></label>' +
-      '<button id="' + p + 'Full" class="chip">Full range</button></div>';
+  function rowHtml(p) {   // a form, so that the keyboard's Go key applies it too
+    var box = function (s, lab, aria) { return '<label class="rr"><span>' + lab + '</span><input id="' + p + s + '" type="text" inputmode="text" enterkeyhint="go" autocomplete="off" spellcheck="false" aria-label="' + aria + '"></label>'; };
+    return '<form id="' + p + 'Range" class="orow rrow" novalidate hidden>' +
+      '<span class="rgrp"><select id="' + p + 'Unit" aria-label="Unit of the result"></select>' + box('Min', 'From', 'Value at the first colour') + box('Max', 'to', 'Value at the last colour') + '</span>' +
+      '<span class="rgrp"><button id="' + p + 'Apply" type="submit" class="chip primary">Apply</button><button id="' + p + 'Full" type="button" class="chip">Full range</button></span></form>';
   }
   /* o: field() the result on show as {id, signed}, or null when no result shows; data() its lowest and highest values in m or Pa;
      unit(kind) and setUnit(kind, u) read and keep the unit; ranges() the ranges set by hand, by result; apply() shows the result again; toast(text) */
@@ -53,10 +52,11 @@ var FEMRange = (function () {
       ['Min', 'Max'].forEach(function (s, i) { var b = el(s); if (all || document.activeElement !== b) b.value = plain(c.R[i] * c.k); });
       el('Full').disabled = !c.own;
     }
+    function numIn(t) { t = String(t).trim().replace(/\u2212/g, '-').replace(',', '.'); return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) ? parseFloat(t) : NaN; }   // a comma or a long minus also reads
     function commit() {
       var c = cur(); if (!c) return;
-      var a = parseFloat(el('Min').value), b = parseFloat(el('Max').value);
-      if (!isFinite(a) || !isFinite(b)) { fill(true); return; }
+      var a = numIn(el('Min').value), b = numIn(el('Max').value);
+      if (!isFinite(a) || !isFinite(b)) { o.toast('Type a number in both boxes. The colours are as they were.'); fill(true); return; }
       if (!(b > a)) { o.toast('The top of the range has to be above the bottom. The colours are as they were.'); fill(true); return; }
       var e = 1e-9 * (c.R[1] - c.R[0]) * c.k; if (Math.abs(a - c.R[0] * c.k) <= e && Math.abs(b - c.R[1] * c.k) <= e) return;   // the boxes as they were
       o.ranges()[c.f.id] = [a / c.k, b / c.k]; o.apply(); fill(true);
@@ -69,7 +69,8 @@ var FEMRange = (function () {
     }
     el('RangeBtn').addEventListener('click', function () { open = !open; sync(); });
     el('Unit').addEventListener('change', function () { var c = cur(); if (!c) return; o.setUnit(c.kd, unitOk(c.kd, this.value)); o.apply(); fill(true); });
-    ['Min', 'Max'].forEach(function (s) { var b = el(s); b.addEventListener('change', commit); b.addEventListener('keydown', function (e) { if (e.key === 'Enter') b.blur(); }); });
+    el('Range').addEventListener('submit', function (e) { e.preventDefault(); var f = document.activeElement; if (f && f.blur && el('Range').contains(f)) f.blur(); commit(); });   // Apply, or Go on the keyboard
+    ['Min', 'Max'].forEach(function (s) { el(s).addEventListener('change', commit); });
     el('Full').addEventListener('click', function () { var c = cur(); if (!c) return; delete o.ranges()[c.f.id]; o.apply(); fill(true); });
     return { cur: cur, sync: sync, fill: fill, isOpen: function () { return open; } };
   }

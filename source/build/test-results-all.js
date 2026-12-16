@@ -38,7 +38,7 @@ function rangeCheck(t, sc, id, where) {
   // a narrower range: the marks at the ends where values lie beyond it
   const k0 = U[0][1], a = c.R[0] + 0.25 * (c.R[1] - c.R[0]), b = c.R[0] + 0.75 * (c.R[1] - c.R[0]);
   $('Min').value = String(a * k0); $('Max').value = String(b * k0);
-  t.texts.length = 0; $('Max').dispatchEvent(new t.win.Event('change', { bubbles: true })); sc.frame();
+  t.texts.length = 0; t.click('#' + sc.pre + 'Apply'); sc.frame();   // the Apply button, with no change event from the boxes
   c = rg.cur();
   ok(c.own && nearRel(c.R[0], a) && nearRel(c.R[1], b) && !$('Full').disabled && !!ui.ranges[id], nm + 'a range set by hand is kept', JSON.stringify(c.R));
   const lo = c.d[0] < a - 1e-9 * (b - a), hi = c.d[1] > b + 1e-9 * (b - a), tx = t.texts.slice();
@@ -47,10 +47,17 @@ function rangeCheck(t, sc, id, where) {
   // the wrong way round is refused and the range stays
   $('Min').value = String(b * k0); $('Max').value = String(a * k0); $('Max').dispatchEvent(new t.win.Event('change', { bubbles: true }));
   ok(/has to be above/.test(sc.toast()) && nearRel(rg.cur().R[0], a), nm + 'a top below the bottom is refused', sc.toast());
+  $('Min').value = 'abc'; $('Range').dispatchEvent(new t.win.Event('submit', { bubbles: true, cancelable: true }));   // Go on the keyboard
+  ok(/Type a number/.test(sc.toast()) && nearRel(rg.cur().R[0], a) && nearRel(+$('Min').value, +(a * k0).toPrecision(4)), nm + 'a box without a number is refused and refilled', sc.toast() + ' ' + $('Min').value);
   // Full range puts it back
   t.click('#' + sc.pre + 'Full'); sc.frame();
   c = rg.cur();
   ok(!c.own && !ui.ranges[id] && $('Full').disabled, nm + 'Full range resets it');
+  // the Go key on the phone keyboard sends the form: it applies a range the same way
+  $('Min').value = String(a * k0); $('Max').value = String(b * k0);
+  const go = new t.win.Event('submit', { bubbles: true, cancelable: true }); $('Range').dispatchEvent(go);
+  ok(go.defaultPrevented && rg.cur().own && nearRel(rg.cur().R[1], b), nm + 'the Go key applies it', JSON.stringify(rg.cur().R));
+  t.click('#' + sc.pre + 'Full');
   ok(t.errors.length === 0, nm + 'no errors', t.errors);
 }
 
