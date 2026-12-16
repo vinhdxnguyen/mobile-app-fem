@@ -364,5 +364,51 @@ function roofAt(kd) { var ex = X.build('roof', 1), cfg = X.defaults(ex); ex.mode
   ok('solid: a face load along a vector on every face equals the end force on the named face', diff(sw.F, sv.F) < 1e-12, diff(sw.F, sv.F).toExponential(2));
 })();
 
+/* ---------- wind on picked faces, and supports on picked nodes, edges and faces ---------- */
+(function () {
+  function diff(a, b) { var m = 0, s = 0; for (var i = 0; i < a.length; i++) { m = Math.max(m, Math.abs(a[i] - b[i])); s = Math.max(s, Math.abs(b[i])); } return m / (s || 1); }
+  var sx = X.build('beam', 1), sc = X.defaults(sx), SL = X.pickList(sx), BX = sx.model.X, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], i, p = 1000;
+  for (i = 0; i < BX.length; i++) { lo[i % 3] = Math.min(lo[i % 3], BX[i]); hi[i % 3] = Math.max(hi[i % 3], BX[i]); }
+  var Lx = hi[0] - lo[0], Wy = hi[1] - lo[1], Hz = hi[2] - lo[2];
+  function all(wd) { return SL.faces.map(function (q, j) { return { t: 'f', at: [SL.fmid[3 * j], SL.fmid[3 * j + 1], SL.fmid[3 * j + 2]], v: p, d: 'w', wd: wd }; }); }
+  function tot(pts) { return X.conditions(sx, { sup: {}, loads: [], g: 0, mats: sc.mats, pts: pts }).total; }
+  var T = tot(all([1, 0, 0]));
+  close('wind: on every face of the bar, along x it is p times the end area', T[0], p * Wy * Hz, 1e-9);
+  ok('wind: ... and nothing across or up', Math.abs(T[1]) < 1e-6 && Math.abs(T[2]) < 1e-6, T.join());
+  T = tot(all([1, 1, 0]));
+  close('wind: along (1, 1, 0) the x part is p/sqrt2 times the end area', T[0], p * Wy * Hz / Math.SQRT2, 1e-9);
+  close('wind: ... and the y part is p/sqrt2 times the side area', T[1], p * Lx * Hz / Math.SQRT2, 1e-9);
+  T = tot(all([0, 0, -2]));
+  close('wind: blowing down it pushes on the top face only, p times L W', -T[2], p * Lx * Wy, 1e-9);
+  var j0 = -1; for (i = 0; i < SL.faces.length; i++) if (Math.abs(SL.fmid[3 * i + 2] - hi[2]) < 1e-9) { j0 = i; break; }
+  var top = { t: 'f', at: [SL.fmid[3 * j0], SL.fmid[3 * j0 + 1], SL.fmid[3 * j0 + 2]], v: p, d: 'w', wd: [0, 0, 1] };
+  ok('wind: a face that looks away from the wind takes none', X.windOn(sx, top, X.pickEnt(sx, top)).f === 0 && tot([top]).every(function (v) { return Math.abs(v) < 1e-12; }));
+  ok('wind: only faces take wind', X.pickForce(sx, { t: 'n', at: [BX[0], BX[1], BX[2]], v: p, d: 'w', wd: [1, 0, 0] }, new Float64Array(BX.length)) === null);
+  /* a shell takes the wind on the side that looks into it */
+  var ex = X.build('plate', 1), cfg = X.defaults(ex), L = X.pickList(ex), a = 2;
+  var wp = L.faces.map(function (e, j) { return { t: 'f', at: [L.fmid[3 * j], L.fmid[3 * j + 1], L.fmid[3 * j + 2]], v: p, d: 'w', wd: [1, 0, -1] }; });
+  var PT = X.conditions(ex, { sup: cfg.sup, loads: [], g: 0, mats: cfg.mats, pts: wp }).total;
+  close('wind: on the plate, along (1, 0, -1), it pushes down p a^2 / sqrt2', -PT[2], p * a * a / Math.SQRT2, 1e-9);
+  ok('wind: ... at right angles to the plate only', Math.abs(PT[0]) < 1e-9 && Math.abs(PT[1]) < 1e-9);
+  wp.forEach(function (q) { q.wd = [-1, 0, 1]; });
+  close('wind: from the other side it pushes up the same', X.conditions(ex, { sup: cfg.sup, loads: [], g: 0, mats: cfg.mats, pts: wp }).total[2], p * a * a / Math.SQRT2, 1e-9);
+  /* supports on picked edges: clamping the four edges one element edge at a time is the same as clamping the named edges */
+  var P = ex.model.X, h = a / 2, ps = [];
+  for (i = 0; i < L.edges.length; i += 2) {
+    var u = L.edges[i], v = L.edges[i + 1], onx = Math.abs(Math.abs(P[3 * u]) - h) < 1e-9 && Math.abs(P[3 * u] - P[3 * v]) < 1e-9, ony = Math.abs(Math.abs(P[3 * u + 1]) - h) < 1e-9 && Math.abs(P[3 * u + 1] - P[3 * v + 1]) < 1e-9;
+    if (onx || ony) ps.push({ t: 'e', at: [(P[3 * u] + P[3 * v]) / 2, (P[3 * u + 1] + P[3 * v + 1]) / 2, (P[3 * u + 2] + P[3 * v + 2]) / 2], k: 'fix' });
+  }
+  var named = { 'Left edge': 'fix', 'Right edge': 'fix', 'Front edge': 'fix', 'Back edge': 'fix' };
+  var cA = X.conditions(ex, { sup: named, loads: cfg.loads, g: 0, mats: cfg.mats }), cB = X.conditions(ex, { sup: {}, loads: cfg.loads, g: 0, mats: cfg.mats, psup: ps });
+  ok('supports: clamping each boundary element edge holds the same freedoms as the named clamped edges', ps.length > 0 && Array.prototype.every.call(cA.fix, function (f, k) { return f === cB.fix[k]; }), ps.length + ' edges');
+  var rA = X.run(ex, { sup: named, loads: cfg.loads, g: 0, mats: cfg.mats }), rB = X.run(ex, { sup: {}, loads: cfg.loads, g: 0, mats: cfg.mats, psup: ps }), c0 = X.nearestNode(ex, [0, 0, 0]);
+  close('supports: same centre deflection either way', rB.U[c0 * 6 + 2], rA.U[c0 * 6 + 2], 1e-9);
+  ok('supports: no textbook check once supports are placed by hand', rB.checks.length === 0);
+  var hz = X.conditions(ex, { sup: {}, loads: [], g: 0, mats: cfg.mats, psup: [{ t: 'n', at: [P[3 * c0], P[3 * c0 + 1], P[3 * c0 + 2]], k: 'z' }] }).fix;
+  ok('supports: Hold Z on a node holds only its z', hz[c0 * 6 + 2] === 1 && hz[c0 * 6] === 0 && hz[c0 * 6 + 1] === 0 && hz[c0 * 6 + 3] === 0);
+  var sf = X.conditions(sx, { sup: {}, loads: [], g: 0, mats: sc.mats, psup: [{ t: 'f', at: top.at, k: 'fix' }] }).fix, eq = X.pickEnt(sx, top).q;
+  ok('supports: a fixed face on a solid holds the three movements of its four nodes', eq.every(function (n) { return sf[3 * n] && sf[3 * n + 1] && sf[3 * n + 2]; }));
+})();
+
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

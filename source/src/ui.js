@@ -84,7 +84,7 @@ var FEMRange = (function () {
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
   var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
-  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', pick: 'member', vec: [1, 1],
+  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', pick: 'member', vec: [1, 1], sel: { on: 'point', way: 'tap', P: [], E: [] }, box: null,
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
     modes: null, mi: 0, mAmp: 1, play: true, phase: 0 };                           // vibration modes: results, which one, drawn size, moving or held
   var undo = [], redo = [], ver = 0, cache = { ver: -1, keys: [], J: [] };
@@ -155,10 +155,10 @@ var FEMRange = (function () {
   function topo() {
     if (cache.ver !== ver) {
       cache.ver = ver; cache.J = FEM.junctions(S.prims);
-      var k = [];
+      var k = [], mid = [];
       S.prims.forEach(function (pr) {
         var P = pr.pts, n = P.length;
-        if (pr.kind === 'line') k.push(P[0], P[1], [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2]);
+        if (pr.kind === 'line') { k.push(P[0], P[1]); mid.push([(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2]); }
         else if (pr.kind === 'circle') k.push(P[0], P[n >> 2], P[n >> 1], P[(3 * n) >> 2]);
         else if (pr.kind === 'free' && n <= 8) P.forEach(function (p) { k.push(p); });
         else if (!pr.closed) k.push(P[0], P[n - 1]);
@@ -167,7 +167,7 @@ var FEMRange = (function () {
       cache.J.forEach(function (p) { k.push(p); });
       S.supports.forEach(function (s) { k.push([s.x, s.y]); });
       S.ploads.forEach(function (l) { k.push([l.x, l.y]); });
-      cache.keys = k;
+      cache.pts = k; cache.keys = k.concat(mid);   // pts: the joints a box can take; keys add the middle of each straight line, which a tap can take
     }
     return cache;
   }
@@ -332,14 +332,14 @@ var FEMRange = (function () {
   /* ---------- changes, undo ---------- */
   function commit(fn) { undo.push(JSON.stringify(S)); if (undo.length > 80) undo.shift(); redo.length = 0; fn(); changed(); }
   function changed() {
-    ver++; ui.result = null; ui.modes = null; ui.readout = null; ui.flash = null;
+    ver++; ui.result = null; ui.modes = null; ui.readout = null; ui.flash = null; pruneSel();
     if (ui.mode === 'result' || ui.mode === 'modes') setMode(ui.lastEdit || 'draw');
     save(); syncAll(); draw();
   }
   /* ---------- start again: empty the whole sketch in one step that Undo brings back ---------- */
   function clearAll() {
     ui.pending = null; hideFit();
-    commit(function () { S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 }; });
+    clearSel(); commit(function () { S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 }; });
     ui.ranges = {}; closeSheets(); setMode('draw'); view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; draw(); toast('Sketch cleared.', 'Undo', doUndo);
   }
   var armClear = 0, armAt = 0;   // the Erase row's Clear all waits for a second tap; a touch on the drawing, another tool or a pause calls it off
@@ -389,6 +389,13 @@ var FEMRange = (function () {
     commit(function () { if (ex) ex.type = ui.sup; else S.supports.push({ id: S.nextId++, x: p[0], y: p[1], type: ui.sup }); });
     toast(SUPN[ui.sup] + (ex ? ' replaced the support here.' : ' added.'), 'Undo', doUndo);
   }
+  /* A point load (or moment) set on l: a vector replaces both parts, an arrow sets its own part and keeps the other. */
+  function setPL(l, v, d, dv) {
+    if (d === 'vec') { var f = parts(v, dv); l.fx = f[0]; l.fy = f[1]; l.d = dv.slice(); return; }
+    if (d !== 'cw' && d !== 'ccw') delete l.d;
+    if (d === 'down') l.fy = -v; else if (d === 'up') l.fy = v; else if (d === 'right') l.fx = v; else if (d === 'left') l.fx = -v; else if (d === 'ccw') l.m = v; else l.m = -v;
+  }
+  function plText(v, d, dv) { return d === 'vec' ? 'Point load of ' + trim(v, 3) + ' kN along ' + vtxt(dv) + ' (' + partsText(v, dv, 'kN') + ')' : (d === 'cw' || d === 'ccw' ? 'Moment of ' + trim(v, 3) + ' kN·m' : 'Point load of ' + trim(v, 3) + ' kN'); }
   /* a direction of your own: (x, y), used as given and scaled to the value */
   function vecOk(d) { return Array.isArray(d) && d.length === 2 && isFinite(d[0]) && isFinite(d[1]) && hyp(d[0], d[1]) > 1e-12; }
   function vtxt(d) { return '(' + trim(d[0], 3) + ', ' + trim(d[1], 3) + ')'; }
@@ -402,25 +409,51 @@ var FEMRange = (function () {
     var ex = S.ploads.filter(function (l) { return samePt(l, p[0], p[1]); })[0], dv = ui.vec.slice();
     commit(function () {
       var l = ex; if (!l) { l = { id: S.nextId++, x: p[0], y: p[1], fx: 0, fy: 0, m: 0 }; S.ploads.push(l); }
-      if (d === 'vec') { var f = parts(v, dv); l.fx = f[0]; l.fy = f[1]; l.d = dv; return; }
-      if (d !== 'cw' && d !== 'ccw') delete l.d;
-      if (d === 'down') l.fy = -v; else if (d === 'up') l.fy = v; else if (d === 'right') l.fx = v; else if (d === 'left') l.fx = -v; else if (d === 'ccw') l.m = v; else l.m = -v;
+      setPL(l, v, d, dv);
     });
     toast(d === 'vec' ? 'Point load of ' + trim(v, 3) + ' kN along ' + vtxt(dv) + ' added: ' + partsText(v, dv, 'kN') + '.' : (d === 'cw' || d === 'ccw' ? 'Moment of ' + trim(v, 3) + ' kN·m' : 'Point load of ' + trim(v, 3) + ' kN') + ' added.', 'Undo', doUndo);
   }
-  /* The span of a member round a point on it: from the joint before to the joint after. Joints are the member's ends and corners, where it meets another member, and supports and point loads on it. */
-  function spanAt(pr, p) {
-    var b0 = bounds(), tol = 1e-6 * Math.max(1, b0 ? b0.diag : 1), L = primLen(pr), pos = FEM.primPos(pr, p[0], p[1], 1e-3 * Math.max(1, L)), cuts = [], n = pr.pts.length;
-    if (pos < 0) return null;
+  /* The joints along a member, as lengths from its first point: its ends and corners, where it meets another member, and supports and point loads on it. */
+  function spanCuts(pr) {
+    var b0 = bounds(), tol = 1e-6 * Math.max(1, b0 ? b0.diag : 1), L = primLen(pr), cuts = [], n = pr.pts.length;
     function on(q) { var s = FEM.primPos(pr, q[0], q[1], tol * 10); if (s >= 0) cuts.push(pr.closed && s >= L - tol ? 0 : s); }
     if (!pr.closed) { cuts.push(0, L); }
     if (pr.kind === 'line' || (pr.kind === 'free' && n <= 8)) { var c = FEM.primCum(pr); c.forEach(function (v) { if (!pr.closed || v < L - tol) cuts.push(v); }); }
     topo().J.forEach(on); S.supports.forEach(function (q) { on([q.x, q.y]); }); S.ploads.forEach(function (q) { on([q.x, q.y]); });
     cuts.sort(function (a, b) { return a - b; });
     var u = []; cuts.forEach(function (v) { if (!u.length || v - u[u.length - 1] > tol) u.push(v); });
+    return { u: u, L: L, tol: tol };
+  }
+  /* Every span of a member. None when it has no joints along it, so it is loaded as a whole. */
+  function spansOf(pr) {
+    var c = spanCuts(pr), u = c.u, out = [], i;
+    if (pr.closed) { if (u.length < 2) return out; for (i = 0; i < u.length; i++) out.push({ s0: u[i], s1: u[(i + 1) % u.length] }); return out; }
+    if (u.length < 3) return out;
+    for (i = 0; i < u.length - 1; i++) out.push({ s0: u[i], s1: u[i + 1] });
+    return out;
+  }
+  /* The span of a member round a point on it: from the joint before to the joint after. */
+  function spanAt(pr, p) {
+    var c = spanCuts(pr), u = c.u, L = c.L, tol = c.tol, pos = FEM.primPos(pr, p[0], p[1], 1e-3 * Math.max(1, L));
+    if (pos < 0) return null;
     if (pr.closed) { if (u.length < 2) return null; for (var i = 0; i < u.length; i++) { var a = u[i], b = u[(i + 1) % u.length]; if (FEM.inSpan(pos, a, b) || pos === a) return { s0: a, s1: b }; } return null; }
     for (var k = 0; k < u.length - 1; k++) if (pos >= u[k] - tol && pos <= u[k + 1] + tol) return u[k] < tol && u[k + 1] > L - tol ? null : { s0: u[k], s1: u[k + 1] };
     return null;
+  }
+  /* The point at a length s along a member. */
+  function ptAt(pr, s) {
+    var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, c = FEM.primCum(pr);
+    for (var j = 0; j < m; j++) if (s <= c[j + 1] + 1e-12 || j === m - 1) { var a = P[j], b = P[(j + 1) % n], d = c[j + 1] - c[j], t = d > 0 ? Math.max(0, Math.min(1, (s - c[j]) / d)) : 0; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+    return P[0];
+  }
+  /* The points along a span (or the whole member), in order: its two ends and the corners between. */
+  function spanPts(pr, s0, s1) {
+    var P = pr.pts, n = P.length, c = FEM.primCum(pr), L = c[c.length - 1], out = [];
+    if (s0 === undefined) { out = P.map(function (q) { return q; }); if (pr.closed) out.push(P[0]); return out; }
+    function run(a, b) { out.push(ptAt(pr, a)); for (var j = 0; j < c.length; j++) if (c[j] > a + 1e-9 && c[j] < b - 1e-9) out.push(P[j % n]); out.push(ptAt(pr, b)); }
+    if (s0 <= s1) run(s0, s1);
+    else { run(s0, L); out.pop(); run(0, s1); }
+    return out;
   }
   function sameSpan(q, sp) { return sp ? q.s0 !== undefined && Math.abs(q.s0 - sp.s0) < 1e-9 && Math.abs(q.s1 - sp.s1) < 1e-9 : q.s0 === undefined; }
   function tapSurface(w) {
@@ -463,6 +496,103 @@ var FEMRange = (function () {
     commit(function () { S.prims = S.prims.filter(function (p) { return p.id !== g.prim.id; }); cleanup(); });
     toast('Removed.', 'Undo', doUndo);
   }
+  /* ---------- the selection: points, members and spans that a support or load is then put on in one step ---------- */
+  var SELW = { point: ['point', 'points'], member: ['member', 'members'], span: ['span', 'spans'] };
+  function nOf(n, w) { return n + ' ' + SELW[w][n === 1 ? 0 : 1]; }
+  function selE(span) { return ui.sel.E.filter(function (e) { return span ? e.s0 !== undefined : e.s0 === undefined; }); }
+  function selParts(withP) {
+    var s = ui.sel, a = [], nm = selE(false).length, ns = selE(true).length;
+    if (withP && s.P.length) a.push(nOf(s.P.length, 'point'));
+    if (ns) a.push(nOf(ns, 'span'));
+    if (nm) a.push(nOf(nm, 'member'));
+    return a.join(' and ');
+  }
+  function selText() { var t = selParts(true); return t ? t + ' selected' : ''; }
+  function selHint() {
+    var w = SELW[ui.sel.on][1];
+    return ui.sel.way === 'box' ? 'Drag a box: it takes the ' + w + ' that lie fully inside it. Tap one to drop it.' : 'Tap ' + w + ' to select them. Tap one again to drop it.';
+  }
+  function sameE(a, b) { return a.prim === b.prim && (a.s0 === undefined ? b.s0 === undefined : b.s0 !== undefined && Math.abs(a.s0 - b.s0) < 1e-9 && Math.abs(a.s1 - b.s1) < 1e-9); }
+  function idxP(p) { for (var i = 0; i < ui.sel.P.length; i++) if (same2(ui.sel.P[i], p)) return i; return -1; }
+  function idxE(e) { for (var i = 0; i < ui.sel.E.length; i++) if (sameE(ui.sel.E[i], e)) return i; return -1; }
+  /* A whole member and one of its spans are never both selected, so nothing is loaded twice. */
+  function addE(e) {
+    if (idxE(e) >= 0) return false;
+    ui.sel.E = ui.sel.E.filter(function (q) { return q.prim !== e.prim || (e.s0 !== undefined && q.s0 !== undefined); });
+    ui.sel.E.push(e); return true;
+  }
+  function addP(p) { if (idxP(p) >= 0) return false; ui.sel.P.push([p[0], p[1]]); return true; }
+  function tapSelect(w) {
+    var s = ui.sel, i;
+    if (s.on === 'point') {
+      var p = pickPoint(w);
+      if (!p) { toast('Tap a point on the structure to select it.'); return; }
+      i = idxP(p);
+      if (i >= 0) s.P.splice(i, 1); else addP(p);
+      toast((i >= 0 ? 'Dropped. ' : 'Selected. ') + (selText() || 'Nothing is selected.')); syncAll(); draw(); return;
+    }
+    var g = nearestGeom(w, 22 / view.s, true);
+    if (!g) { toast('Tap a line, arc or circle to select it.'); return; }
+    var e = { prim: g.prim.id }, sp = s.on === 'span' ? spanAt(g.prim, g.p) : null, whole = s.on === 'span' && !sp;
+    if (sp) { e.s0 = sp.s0; e.s1 = sp.s1; }
+    i = idxE(e);
+    if (i >= 0) s.E.splice(i, 1); else addE(e);
+    toast((i >= 0 ? 'Dropped. ' : whole ? 'This member has no joints along it, so all of it is selected. ' : 'Selected. ') + (selText() || 'Nothing is selected.'));
+    syncAll(); draw();
+  }
+  /* Everything of the chosen kind that lies fully inside the box from a to b (screen points) joins the selection. */
+  function boxSelect(a, b) {
+    var p0 = s2w(a[0], a[1]), p1 = s2w(b[0], b[1]), x0 = Math.min(p0[0], p1[0]), x1 = Math.max(p0[0], p1[0]), y0 = Math.min(p0[1], p1[1]), y1 = Math.max(p0[1], p1[1]), n = 0, on = ui.sel.on;
+    function inside(q) { return q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1; }
+    function allIn(P) { return P.every(inside); }
+    if (on === 'point') topo().pts.forEach(function (q) { if (inside(q) && addP(q)) n++; });
+    else S.prims.forEach(function (pr) {
+      var sps = on === 'span' ? spansOf(pr) : [];
+      if (!sps.length) { if (allIn(spanPts(pr)) && addE({ prim: pr.id })) n++; return; }
+      sps.forEach(function (sp) { if (allIn(spanPts(pr, sp.s0, sp.s1)) && addE({ prim: pr.id, s0: sp.s0, s1: sp.s1 })) n++; });
+    });
+    toast(n ? 'Added ' + nOf(n, on) + '. ' + selText() + '.' : 'No ' + SELW[on][0] + ' lies fully inside the box.' + (selText() ? ' ' + selText() + '.' : ''));
+    syncAll(); draw();
+  }
+  function clearSel() { ui.sel.P = []; ui.sel.E = []; ui.box = null; }
+  /* After an edit: drop what is no longer on the structure. */
+  function pruneSel() {
+    var s = ui.sel; if (!s.P.length && !s.E.length) return;
+    var ids = {}, b = bounds(), tol = 1e-4 * Math.max(b ? b.diag : 0, 1e-9);
+    S.prims.forEach(function (pr) { ids[pr.id] = pr; });
+    s.P = s.P.filter(function (p) { var g = nearestGeom(p, Infinity, true); return !!g && g.d <= tol; });
+    s.E = s.E.filter(function (e) { var pr = ids[e.prim]; return !!pr && (e.s0 === undefined || Math.max(e.s0, e.s1) <= primLen(pr) + tol); });
+  }
+  function needSel(what) { toast('Nothing is selected for this. Use the Select tool to pick ' + what + ' first, by tap or with a box.'); }
+  function supSel() {
+    var P = ui.sel.P, n = 0;
+    if (!P.length) { needSel('points'); return; }
+    P.forEach(function (p) { var ex = S.supports.filter(function (q) { return samePt(q, p[0], p[1]); })[0]; if (!ex || ex.type !== ui.sup) n++; });
+    if (!n) { toast(SUPN[ui.sup] + ' is already on every selected point.'); return; }
+    commit(function () {
+      P.forEach(function (p) { var ex = S.supports.filter(function (q) { return samePt(q, p[0], p[1]); })[0]; if (ex) ex.type = ui.sup; else S.supports.push({ id: S.nextId++, x: p[0], y: p[1], type: ui.sup }); });
+    });
+    toast(SUPN[ui.sup] + ' put on ' + nOf(P.length, 'point') + '.', 'Undo', doUndo);
+  }
+  function loadSel() {
+    var pt = ui.kind === 'point', v = pt ? ui.pVal : ui.qVal, d = pt ? ui.pDir : ui.qDir, dv = ui.vec.slice(), P = ui.sel.P.slice(), E = ui.sel.E.slice();
+    if (pt ? !P.length : !E.length) { needSel(pt ? 'points' : 'members or spans'); return; }
+    if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
+    if (d === 'vec' && !vecOk(dv)) { toast('The direction vector is zero. Give it at least one value that is not 0.'); return; }
+    commit(function () {
+      if (pt) P.forEach(function (p) {
+        var l = S.ploads.filter(function (q) { return samePt(q, p[0], p[1]); })[0];
+        if (!l) { l = { id: S.nextId++, x: p[0], y: p[1], fx: 0, fy: 0, m: 0 }; S.ploads.push(l); }
+        setPL(l, v, d, dv);
+      });
+      else E.forEach(function (e) {
+        var sp = e.s0 === undefined ? null : e, q = S.dloads.filter(function (x) { return x.prim === e.prim && sameSpan(x, sp); })[0];
+        if (!q) { q = { id: S.nextId++, prim: e.prim }; if (sp) { q.s0 = sp.s0; q.s1 = sp.s1; } S.dloads.push(q); }
+        q.w = v; q.dir = d; if (d === 'vec') q.d = dv.slice(); else delete q.d;
+      });
+    });
+    toast(pt ? plText(v, d, dv) + ' put on ' + nOf(P.length, 'point') + '.' : 'Surface load of ' + trim(v, 3) + ' kN/m' + (d === 'vec' ? ' along ' + vtxt(dv) + ' (' + partsText(v, dv, 'kN/m') + ')' : '') + ' put on ' + selParts(false) + '.', 'Undo', doUndo);
+  }
   function tapResult(sp) {
     var r = ui.result, best = null, sc = ui.scale;
     if (!r) return;
@@ -478,7 +608,8 @@ var FEMRange = (function () {
   }
   function handleTap(sp) {
     var w = s2w(sp[0], sp[1]);
-    if (ui.mode === 'support') tapSupport(w);
+    if (ui.mode === 'select') tapSelect(w);
+    else if (ui.mode === 'support') tapSupport(w);
     else if (ui.mode === 'load') { if (ui.kind === 'point') tapPoint(w); else tapSurface(w); }
     else if (ui.mode === 'erase') tapErase(w);
     else if (ui.mode === 'result') tapResult(sp);
@@ -767,6 +898,27 @@ var FEMRange = (function () {
     var arr = pd.o[pd.guess];
     if (arr && pd.guess !== 'free') { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]); arr.forEach(function (pr) { pathOf(pr.pts, pr.closed); ctx.stroke(); }); ctx.setLineDash([]); }
   }
+  /* The selection in the accent colour: full on the Select tool, fainter on Support and Load where it is put to use, and not at all elsewhere. */
+  function drawSel() {
+    var s = ui.sel, full = ui.mode === 'select', i;
+    if (ui.box && full) {
+      var a = ui.box[0], b = ui.box[1];
+      ctx.fillStyle = pal.raw; ctx.globalAlpha = 0.35; ctx.fillRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); ctx.globalAlpha = 1;
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]); ctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); ctx.setLineDash([]);
+    }
+    if (!full && ui.mode !== 'support' && ui.mode !== 'load') return;
+    if (!s.P.length && !s.E.length) return;
+    var ids = {}; S.prims.forEach(function (pr) { ids[pr.id] = pr; });
+    ctx.globalAlpha = full ? 0.55 : 0.3; ctx.strokeStyle = pal.accent; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+    s.E.forEach(function (e) {
+      var pr = ids[e.prim]; if (!pr) return;
+      var Q = spanPts(pr, e.s0, e.s1).map(w2s);
+      ctx.beginPath(); Q.forEach(function (q, k) { if (k) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.stroke();
+    });
+    ctx.globalAlpha = full ? 1 : 0.6; ctx.lineWidth = 2.5;
+    for (i = 0; i < s.P.length; i++) { var q = w2s(s.P[i]); ctx.beginPath(); ctx.arc(q[0], q[1], 9, 0, 2 * PI); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
   function draw() {
     if (!ctx || cw < 2 || ch < 2) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]);
@@ -778,6 +930,7 @@ var FEMRange = (function () {
     if (vib) { drawSupports(); drawModeShape(vib); }   // loads play no part in vibration modes, so they are not drawn
     else { drawDloads(!!res); drawSupports(); drawPloads(!!res); }
     if (res) drawResult(res);
+    if (!res && !vib) drawSel();
     if (ui.pending) drawPending();
     if (stroke && stroke.length > 1) {
       ctx.strokeStyle = pal.accent; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
@@ -826,13 +979,13 @@ var FEMRange = (function () {
     var p = evPos(e); ptrs.set(e.pointerId, p);
     if (ptrs.size === 1 && !lock) {
       if (ui.mode === 'draw') { stroke = [p]; gest = { type: 'stroke', id: e.pointerId, t0: Date.now() }; }
-      else gest = { type: 'tap', id: e.pointerId, start: p, last: p };
+      else gest = { type: ui.mode === 'select' && ui.sel.way === 'box' ? 'box' : 'tap', id: e.pointerId, start: p, last: p };
     } else if (ptrs.size >= 2) { stroke = null; lock = true; startPinch(); }
     draw();
   }
   function strokeLen() { var L = 0; for (var i = 1; i < stroke.length; i++) L += hyp(stroke[i][0] - stroke[i - 1][0], stroke[i][1] - stroke[i - 1][1]); return L; }
   function startPinch() {
-    var t = two();
+    var t = two(); ui.box = null;
     gest = { type: 'pinch', d0: Math.max(1, hyp(t[0][0] - t[1][0], t[0][1] - t[1][1])), s0: view.s,
       w0: s2w((t[0][0] + t[1][0]) / 2, (t[0][1] + t[1][1]) / 2) };
   }
@@ -850,6 +1003,7 @@ var FEMRange = (function () {
       var list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
       if (list && list.length > 1) list.forEach(function (c) { stroke.push(evPos(c)); }); else stroke.push(p);
     } else if (e.pointerId === gest.id) {
+      if (gest.type === 'box') { if (gest.moved || hyp(p[0] - gest.start[0], p[1] - gest.start[1]) > 9) { gest.moved = true; ui.box = [gest.start, p]; } }
       if (gest.type === 'tap' && hyp(p[0] - gest.start[0], p[1] - gest.start[1]) > 9) gest.type = 'pan';
       if (gest.type === 'pan') { view.ox += p[0] - gest.last[0]; view.oy += p[1] - gest.last[1]; }
       gest.last = p;
@@ -865,6 +1019,7 @@ var FEMRange = (function () {
       gest = null;
       if (g.type === 'stroke') { var sp = stroke; stroke = null; if (up && sp) finishStroke(sp); }
       else if (g.type === 'tap' && up) handleTap(g.start);
+      else if (g.type === 'box') { ui.box = null; if (up) { if (g.moved) boxSelect(g.start, evPos(e)); else handleTap(g.start); } }
     }
     if (ptrs.size === 0) lock = false;
     draw();
@@ -890,7 +1045,14 @@ var FEMRange = (function () {
     disarmClear();
     $('bUndo').disabled = !undo.length && !ui.pending; $('bRedo').disabled = !redo.length || !!ui.pending;
     each('#tools button[data-mode]', function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === ui.mode); });
-    ['Draw', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
+    ['Draw', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
+    each('[data-sel]', function (b) { b.classList.toggle('on', b.getAttribute('data-sel') === ui.sel.on); });
+    each('[data-way]', function (b) { b.classList.toggle('on', b.getAttribute('data-way') === ui.sel.way); });
+    var st = selText(); $('selTxt').textContent = st || selHint(); $('bSelClr').hidden = !st;
+    var np = ui.sel.P.length, ne = ui.sel.E.length;
+    $('bSupSel').hidden = !np; $('bSupSel').textContent = 'Put on ' + nOf(np, 'point');
+    var lp = ui.kind === 'point' ? np : ne;
+    $('bLoadSel').hidden = !lp; $('bLoadSel').textContent = 'Put on ' + (ui.kind === 'point' ? nOf(np, 'point') : selParts(false));
     $('bModes').classList.toggle('on', ui.mode === 'modes');
     $('tSnap').classList.toggle('on', cfg.gridSnap); $('tSnap').textContent = 'Grid snap ' + trim(cfg.grid, 2) + ' m';
     each('[data-sup]', function (b) { b.classList.toggle('on', b.getAttribute('data-sup') === ui.sup); });
@@ -1080,7 +1242,7 @@ var FEMRange = (function () {
   };
   function loadExample(name) {
     var ex = EX[name]; if (!ex) return;
-    ui.pending = null; hideFit(); ui.ranges = {};
+    ui.pending = null; hideFit(); ui.ranges = {}; clearSel();
     commit(function () { S = JSON.parse(JSON.stringify(ex)); });
     closeSheets(); setMode('draw'); zoomFit(); draw();
     toast('Example loaded. Press Solve to see it deform, or Modes to see it vibrate.', 'Undo', doUndo);
@@ -1113,6 +1275,11 @@ var FEMRange = (function () {
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
     function setSnap(v) { cfg.gridSnap = v; save(); syncAll(); }
     $('tSnap').addEventListener('click', function () { setSnap(!cfg.gridSnap); toast(cfg.gridSnap ? 'New shapes snap to the ' + trim(cfg.grid, 2) + ' m grid.' : 'Grid snap is off.'); });
+    each('[data-sel]', function (b) { b.addEventListener('click', function () { ui.sel.on = b.getAttribute('data-sel'); syncAll(); draw(); toast(selHint()); }); });
+    each('[data-way]', function (b) { b.addEventListener('click', function () { ui.sel.way = b.getAttribute('data-way'); syncAll(); draw(); toast(selHint()); }); });
+    $('bSelClr').addEventListener('click', function () { clearSel(); syncAll(); draw(); toast('Selection cleared.'); });
+    $('bSupSel').addEventListener('click', supSel);
+    $('bLoadSel').addEventListener('click', function () { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); loadSel(); });
     each('[data-sup]', function (b) { b.addEventListener('click', function () { ui.sup = b.getAttribute('data-sup'); syncAll(); toast('Tap a point on the structure to place it.'); }); });
     each('[data-kind]', function (b) { b.addEventListener('click', function () { ui.kind = b.getAttribute('data-kind'); if (document.activeElement === $('loadVal')) $('loadVal').blur(); syncAll(); toast(ui.kind === 'point' ? 'Tap a point on the structure.' : 'Tap a line, arc or circle to load it along its length.'); }); });
     each('[data-dir]', function (b) { b.addEventListener('click', function () { if (ui.kind === 'point') ui.pDir = b.getAttribute('data-dir'); else ui.qDir = b.getAttribute('data-dir'); syncAll(); }); });

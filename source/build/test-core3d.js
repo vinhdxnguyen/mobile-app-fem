@@ -463,5 +463,38 @@ var E = 200e9, G = 79.3e9;
   ok('15 inertia relief: loads plus inertia add up to zero', Math.hypot(...rr.sums.f.map((v, i) => v + rr.sums.r[i])) < 1e-6 * B);
   delete fl.relief; ok('15 floater with no supports and no inertia relief is still refused', !F.solve(fl).ok);
 }
+
+/* 16. pressure and wind on faces of the drawn hull, passed to the frame */
+{
+  var fm = F.floater({ E: 210e9, G: 80.77e9 }), sk = F.skin(fm), G = F.GEO, P = F.prep(fm);
+  var c1 = fm.members.find(function (m) { return m.type === 'col' && m.idx === 1; }).id;
+  function totals(o) {   // force and moment about the origin of what was passed to the frame
+    var Ft = [0, 0, 0], Mt = [0, 0, 0];
+    o.loads.forEach(function (l) { var nd = fm.nodes[l.n], x = [nd.x, nd.y, nd.z], m = cross(x, l.f.slice(0, 3)); for (var d = 0; d < 3; d++) { Ft[d] += l.f[d]; Mt[d] += m[d] + l.f[3 + d]; } });
+    o.eloads.forEach(function (l) { var p = P[l.e], f = l.w.map(function (v) { return v * p.L; }), c = [0, 1, 2].map(function (d) { return (p.pa[d] + p.pb[d]) / 2; }), m = cross(c, f); for (var d = 0; d < 3; d++) { Ft[d] += f[d]; Mt[d] += m[d]; } });
+    return { F: Ft, M: Mt };
+  }
+  var all = [], walls = [], wallH = 0;
+  sk.faces.forEach(function (f, i) { if (f.member === c1 && f.kind !== 'bulk') { all.push({ face: i, p: 1000 }); if (f.kind === 'wall') walls.push(i); } });
+  var o = F.faceLoads(fm, sk, all);
+  ok('16 a closed column under the same pressure all round takes no net force', Math.hypot(...o.F) < 1e-6 * 1000 * G.ro * G.ro);
+  var t = totals(o); ok('16 what reaches the frame adds up to the face forces', Math.hypot(t.F[0] - o.F[0], t.F[1] - o.F[1], t.F[2] - o.F[2]) < 1e-6 && Math.hypot(t.M[0] - o.M[0], t.M[1] - o.M[1], t.M[2] - o.M[2]) < 1e-5);
+  var zl = Infinity, zh = -Infinity; walls.forEach(function (i) { sk.faces[i].v.forEach(function (v) { zl = Math.min(zl, sk.V[v][2]); zh = Math.max(zh, sk.V[v][2]); }); }); wallH = zh - zl;
+  var w = F.faceLoads(fm, sk, walls.map(function (i) { return { face: i, p: 1000, d: [1, 0, 0] }; }));
+  close('16 wind on a round column: p r h pi/2 (faces that look into the wind only)', w.F[0], 1000 * G.ro * wallH * Math.PI / 2, 0.01);
+  ok('16 and only along the wind', Math.abs(w.F[1]) < 1e-6 * w.F[0] && Math.abs(w.F[2]) < 1e-6 * w.F[0]);
+  var tw = totals(w); ok('16 the wind on the column reaches the frame whole, moments included', Math.hypot(tw.F[0] - w.F[0], tw.F[1] - w.F[1], tw.F[2] - w.F[2]) < 1e-6 * w.F[0] && Math.hypot(tw.M[0] - w.M[0], tw.M[1] - w.M[1], tw.M[2] - w.M[2]) < 1e-6 * w.F[0] * 100);
+  var one = walls.find(function (i) { return F.faceGeo(sk, sk.faces[i]).n[0] > 0.9; }), g1 = F.faceGeo(sk, sk.faces[one]);
+  ok('16 a face that looks away from the wind takes none', F.faceLoads(fm, sk, [{ face: one, p: 1000, d: [1, 0, 0] }]).F.every(function (v) { return v === 0; }));
+  var pn = F.faceLoads(fm, sk, [{ face: one, p: 1000 }]);
+  close('16 a pressure pushes into the face, p A', -dot(pn.F, g1.n), 1000 * g1.A, 1e-12);
+  var deck = sk.faces.findIndex(function (f) { return f.kind === 'deck'; }), gd = F.faceGeo(sk, sk.faces[deck]);
+  ok('16 a deck face looks up', gd.n[2] > 0.99);
+  var dk = F.faceLoads(fm, sk, [{ face: deck, p: 2000, d: [0, 0, -1] }]); close('16 wind blowing down on a deck face is p A, down', -dk.F[2], 2000 * gd.A, 1e-12);
+  var fs = JSON.parse(JSON.stringify(fm)); fs.supports = [0, 1, 2, 3].map(function (c) { return { n: fm.col[c][0], fix: [1, 1, 1, 1, 1, 1] }; });
+  fs.loads = w.loads; fs.eloads = w.eloads; var r = F.solve(fs);
+  ok('16 the floater held at its column feet solves under wind on a column', r.ok && Math.hypot(r.sums.f[0] + r.sums.r[0], r.sums.f[1] + r.sums.r[1], r.sums.f[2] + r.sums.r[2]) < 1e-6 * w.F[0]);
+  close('16 and the reactions balance the wind', -r.sums.r[0], w.F[0], 1e-9);
+}
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

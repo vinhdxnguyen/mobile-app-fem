@@ -506,7 +506,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     const undoBtn = (t) => t.doc.getElementById('bSUndo');
     const ca = (t) => t.doc.getElementById('bSClearAll');
     t = H.open({ hash: '#plate' }); await t.wait(10);
-    { const tools = sel(t, '#toolsS button').map((b) => b.textContent); ok(tools.join(',') === 'View,Support,Load,Erase,Solve,Modes', 'the plates screen has an Erase tool between Load and Solve (' + tools.join(',') + ')'); }
+    { const tools = sel(t, '#toolsS button').map((b) => b.textContent); ok(tools.join(',') === 'View,Select,Support,Load,Erase,Solve,Modes', 'the plates screen has Select before Support and an Erase tool between Load and Solve (' + tools.join(',') + ')'); }
     const nodes0 = t.ex().model.X.length, mats0 = JSON.stringify(t.cfg().mats), start = JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g });
     t.click('[data-ms="erase"]'); t.frame();
     ok(t.ui().mode === 'erase' && t.shown('#oSErase') && !t.shown('#oSView') && !t.shown('#oSSupport') && !t.shown('#oSLoad') && !t.shown('#clipS'), 'Erase shows its own row and no other');
@@ -609,46 +609,58 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.close();
   }
 
-  /* ---------- P. loads on one node, element edge or element face, and forces along a vector ---------- */
+  /* ---------- P. Select (node, edge, face; tap or box), then hold or load the selection; forces along a vector; wind ---------- */
   {
     const X = (t) => t.win.FEMSX, scrOf = (t, nodes) => { const q = nodes.map((n) => t.api().screen(n)); return [q.reduce((a, b) => a + b[0], 0) / q.length, q.reduce((a, b) => a + b[1], 0) / q.length]; };
     const tot = (t) => X(t).conditions(t.ex(), Object.assign({}, t.cfg(), { loads: [], g: 0 })).total;
-    t = H.open({ hash: '#plate' }); await t.wait(10); t.click('[data-ms="load"]'); t.frame();
-    ok(t.shown('#pkS') && sel(t, '[data-pk]').map((b) => b.textContent).join() === 'Named part,Node,Edge,Face', 'the Load row has the Named part, Node, Edge and Face filter');
-    ok(t.doc.querySelector('[data-pk="part"]').classList.contains('on'), 'named parts are picked at the start, as before');
-    t.click('[data-pk="n"]'); t.frame();
-    ok(!t.hidden('hSPick') && /Tap a node/.test(t.text('hSPick')) && t.hidden('kindS') && t.hidden('hSLoad'), 'Node shows its own hint and hides the named-part chips');
+    const nsel = (t) => t.ui().sels[t.ui().sf].length, selTxt = (t) => [...t.doc.querySelectorAll('.selC')].filter((e) => !e.hidden).map((e) => e.textContent)[0] || '';
+    const pickSel = (t, f) => { t.click('[data-ms="select"]'); t.click('[data-sf="' + f + '"]'); t.frame(); };
+    t = H.open({ hash: '#plate' }); await t.wait(10);
+    ok(sel(t, '#toolsS [data-ms]').map((b) => b.textContent).join() === 'View,Select,Support,Load,Erase', 'Select sits between View and Support');
+    pickSel(t, 'n');
+    ok(t.shown('#oSSelect') && sel(t, '#oSSelect [data-sf]').map((b) => b.textContent).join() === 'Node,Edge,Face' && sel(t, '#oSSelect [data-sw]').map((b) => b.textContent).join() === 'Tap,Box', 'Select has the Node, Edge and Face filter and Tap or Box');
+    ok(/Tap nodes to select them/.test(selTxt(t)), 'with nothing selected it says what to do (' + selTxt(t) + ')');
     const ex = t.ex(), c0 = X(t).nearestNode(ex, [0, 0, 0]), s0 = t.api().screen(c0);
     t.tapScreen(s0[0], s0[1]);
-    let P = t.cfg().pts;
-    ok(P.length === 1 && P[0].t === 'n' && Math.hypot(...P[0].at) < 1e-9 && P[0].v === 10e3 && P[0].d.join() === '0,0,-1', 'a tap puts 10 kN down on the centre node');
-    ok(t.text('selSPick') === 'Node at x 0, y 0, z 0 m' && t.text('pickSUnit') === 'kN' && t.doc.getElementById('pickSVal').value === '10', 'the row names the node, in kN');
-    ok(t.doc.querySelector('[data-pd="n"]').hidden && t.doc.querySelector('[data-pd="2-"]').classList.contains('on'), 'a node has no Normal; −Z is on');
+    ok(nsel(t) === 1 && selTxt(t) === 'Node at x 0, y 0, z 0 m' && t.cfg().pts.length === 0, 'a tap selects the centre node and puts nothing on it yet');
+    t.tapScreen(s0[0], s0[1]); ok(nsel(t) === 0, 'a second tap drops it');
+    t.tapScreen(s0[0], s0[1]); ok(nsel(t) === 1, 'and a third selects it again');
+    /* Load the selection */
+    t.click('[data-ms="load"]'); t.frame();
+    ok(t.doc.querySelector('#pkS [data-pk="sel"]').classList.contains('on') && !t.hidden('kindP') && t.hidden('kindS'), 'Load opens on the selection when there is one');
+    ok(sel(t, '#kindP button').map((b) => b.textContent).join() === 'None,Point force', 'a node takes a point force');
+    t.click('[data-pkind="load"]'); let P = t.cfg().pts;
+    ok(P.length === 1 && P[0].t === 'n' && Math.hypot(...P[0].at) < 1e-9 && P[0].v === 10e3 && P[0].d.join() === '0,0,-1', 'it puts 10 kN down on the centre node');
+    ok(t.text('pickSUnit') === 'kN' && t.doc.getElementById('pickSVal').value === '10', 'in kN');
+    ok(t.doc.querySelector('[data-pd="n"]').hidden && t.doc.querySelector('[data-pd="w"]').hidden && t.doc.querySelector('[data-pd="2-"]').classList.contains('on'), 'a node has no Normal or Wind; −Z is on');
     t.setInput('pickSVal', '100'); ok(t.cfg().pts[0].v === 100e3, 'a typed value is taken');
-    t.click('[data-pd="vec"]'); ok(!t.hidden('vecP'), 'Vector opens the three boxes');
+    t.click('[data-pd="vec"]'); ok(!t.hidden('vecP') && t.text('pvLbl') === 'Direction', 'Vector opens the three boxes');
     t.setInput('pv0', '1'); t.setInput('pv1', '1'); t.setInput('pv2', '0');
     ok(t.cfg().pts[0].d.join() === '1,1,0', 'the vector (1, 1, 0) is taken');
     ok(t.text('pvComp') === '= X 70.7, Y 70.7, Z 0 kN', 'its X, Y and Z parts show (' + t.text('pvComp') + ')');
     let T = tot(t); near(T[0], 100e3 / Math.SQRT2, 1e-9, 'the force along x is 70.71 kN'); near(T[1], 100e3 / Math.SQRT2, 1e-9, 'and along y'); ok(Math.abs(T[2]) < 1e-6, 'and nothing along z');
     t.setInput('pv0', '0'); t.setInput('pv1', '0'); ok(/not 0/.test(t.text('pvComp')) && t.cfg().pts[0].d.join() === '0,1,0', 'a zero vector is not taken while typing (the last good one was (0, 1, 0))');
     t.setInput('pv1', '0', 'change'); ok(/points nowhere/.test(toast(t)) && t.doc.getElementById('pv1').value === '1', 'and is refused when the typing ends, the boxes go back');
-    t.tapScreen(s0[0], s0[1]); ok(t.cfg().pts.length === 1 && t.ui().selP === 0, 'a second tap on the same node picks its load, it does not add one');
+    t.tapScreen(s0[0], s0[1]); ok(nsel(t) === 0 && t.cfg().pts.length === 1 && t.hidden('kindP'), 'in Load a tap drops the node from the selection, its load stays');
+    t.tapScreen(s0[0], s0[1]); ok(nsel(t) === 1 && t.cfg().pts.length === 1 && t.doc.getElementById('pickSVal').value === '100', 'and a tap selects it again with its load shown');
     t.click('[data-pd="0+"]'); ok(t.cfg().pts[0].d.join() === '1,0,0' && t.hidden('vecP'), 'an axis chip ends the vector');
     t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'it solves with the point force');
     ok(!t.ui().result.checks || t.ui().result.checks.length === 0, 'the textbook check is not offered with a placed load');
     /* an element edge */
-    t.click('[data-ms="load"]'); t.click('[data-pk="e"]'); t.frame();
+    pickSel(t, 'e'); ok(nsel(t) === 0, 'Edge has its own selection');
     const L = X(t).pickList(ex), M = ex.model.X;
     let ei = -1; for (let i = 0; i < L.edges.length; i += 2) { const a = L.edges[i], b = L.edges[i + 1]; if (Math.abs(M[3 * a]) < 0.3 && Math.abs(M[3 * b]) < 0.3 && Math.abs(M[3 * a + 1] - 0.5) < 0.3 && Math.abs(M[3 * a + 1] - M[3 * b + 1]) < 1e-9) { ei = i; break; } }
     const ea = L.edges[ei], eb = L.edges[ei + 1], len = Math.hypot(M[3 * ea] - M[3 * eb], M[3 * ea + 1] - M[3 * eb + 1]), se = scrOf(t, [ea, eb]);
-    t.tapScreen(se[0], se[1]); P = t.cfg().pts;
-    ok(P.length === 2 && P[1].t === 'e' && t.text('pickSUnit') === 'kN/m' && /^Element edge at/.test(t.text('selSPick')), 'a tap on an element edge puts a line load on it, in kN/m');
+    t.tapScreen(se[0], se[1]); ok(nsel(t) === 1 && /^Element edge at/.test(selTxt(t)), 'a tap selects an element edge');
+    t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); P = t.cfg().pts;
+    ok(P.length === 2 && P[1].t === 'e' && t.text('pickSUnit') === 'kN/m', 'a line load goes on it, in kN/m');
     T = tot(t); near(T[2], -10e3 * len, 1e-9, 'it totals q L on that edge');
     /* an element face */
-    t.click('[data-pk="f"]'); t.frame();
+    pickSel(t, 'f');
     let fi = -1; for (let i = 0; i < L.quads.length; i++) if (Math.hypot(L.fmid[3 * i] + 0.5, L.fmid[3 * i + 1] + 0.5) < 0.2) { fi = i; break; }
-    const sf = scrOf(t, L.quads[fi]); t.tapScreen(sf[0], sf[1]); P = t.cfg().pts;
-    ok(P.length === 3 && P[2].t === 'f' && P[2].d === 'n' && t.text('pickSUnit') === 'kPa', 'a tap on an element face puts 10 kPa on it, normal to it');
+    const sf = scrOf(t, L.quads[fi]); t.tapScreen(sf[0], sf[1]);
+    t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); P = t.cfg().pts;
+    ok(P.length === 3 && P[2].t === 'f' && P[2].d === 'n' && t.text('pickSUnit') === 'kPa', 'a pressure of 10 kPa goes on the face, normal to it');
     const q = L.quads[fi], A = Math.abs(M[3 * q[1]] - M[3 * q[0]] + M[3 * q[2]] - M[3 * q[3]]) / 2 * Math.abs(M[3 * q[3] + 1] - M[3 * q[0] + 1] + M[3 * q[2] + 1] - M[3 * q[1] + 1]) / 2;
     T = tot(t); near(T[2], -10e3 * len - 10e3 * A, 1e-9, 'seen from above it pushes down, p times the face area');
     ok(t.doc.querySelector('[data-pd="n"]').classList.contains('on') && !t.hidden('bPFlip'), 'Normal is on, and Other side is offered');
@@ -656,31 +668,74 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.click('[data-pd="0-"]'); T = tot(t); near(T[0], 100e3 - 10e3 * A, 1e-9, 'a face load along −X is p A along −X'); ok(t.hidden('bPFlip'), 'Other side goes with Normal');
     t.click('[data-pd="n"]'); ok(t.cfg().pts[2].d === 'n', 'Normal can be picked again');
     t.frame(); ok(t.texts.indexOf('100 kN') >= 0 && t.texts.indexOf('10 kN/m') >= 0 && t.texts.indexOf('10 kPa') >= 0, 'each placed load is drawn with its size');
-    t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'it solves with all three');
-    /* Erase, Undo and Clear all */
+    /* a box takes every face fully inside it */
+    t.click('[data-ms="select"]'); t.click('.selClr'); t.click('[data-sw="box"]'); ok(t.ui().sw === 'box' && /Drag a box/.test(selTxt(t)), 'Box says to drag');
+    const az = t.cam().az; t.drag([2, 2], [t.size()[0] - 2, t.size()[1] - 2]);
+    ok(nsel(t) === L.faces.length && t.cam().az === az && /faces added/.test(toast(t)), 'a box round the whole plate selects all ' + L.faces.length + ' faces and does not turn the view (' + toast(t) + ')');
+    t.click('.selClr'); t.drag([sf[0] - 4, sf[1] - 4], [sf[0] + 4, sf[1] + 4]); ok(nsel(t) === 0 && /Nothing new/.test(toast(t)), 'a box smaller than a face takes nothing');
+    t.drag([2, 2], [t.size()[0] - 2, t.size()[1] - 2]);
+    t.click('[data-ms="load"]'); ok(t.doc.getElementById('pickSVal').value === '10' && t.doc.querySelector('[data-pd="n"]').classList.contains('on'), 'Load shows the load already on one of them');
+    t.setInput('pickSVal', '5'); P = t.cfg().pts;
+    ok(P.filter((p) => p.t === 'f').length === L.faces.length && P.filter((p) => p.t === 'f').every((p) => p.v === 5e3 && p.d === 'n'), 'a value set once goes on every selected face');
+    /* wind */
+    t.click('[data-pd="w"]'); P = t.cfg().pts.filter((p) => p.t === 'f');
+    ok(P.every((p) => p.d === 'w' && p.wd.join() === '1,0,0') && !t.hidden('windP') && !t.hidden('vecP') && t.text('pvLbl') === 'Wind blows along', 'Wind puts the faces under wind along +X, with its box and the speed');
+    ok(/look away|takes none|reaches 0 of/.test(t.text('pvComp')), 'wind along the plate reaches none of its faces (' + t.text('pvComp') + ')');
+    t.setInput('pv0', '1'); t.setInput('pv1', '0'); t.setInput('pv2', '-1');
+    ok(/reaches all/.test(t.text('pvComp')), 'wind down at 45° reaches them all (' + t.text('pvComp') + ')');
+    t.setInput('windV', '30'); P = t.cfg().pts.filter((p) => p.t === 'f');
+    ok(P.every((p) => Math.abs(p.v - 0.5 * 1.225 * 900) < 1e-9), 'a wind of 30 m/s is ½ · 1.225 · 30² = 551.25 Pa');
+    const fz = X(t).conditions(t.ex(), Object.assign({}, t.cfg(), { loads: [], g: 0, pts: P })).total;
+    near(-fz[2], 551.25 * 4 / Math.SQRT2, 1e-9, 'on the 2 m plate it pushes down p a² / √2');
+    t.frame(); ok(t.texts.some((x) => x === '551 Pa wind, ' + L.faces.length + ' faces'), 'the faces are drawn with their wind, named once (' + t.texts.filter((x) => /wind/.test(x)).join(' | ') + ')');
+    t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'it solves with the wind on the faces');
+    /* Support: hold the selection */
+    t.click('[data-ms="select"]'); t.click('.selClr'); t.click('[data-sf="e"]');
+    let edgesB = 0; for (let i = 0; i < L.edges.length; i += 2) { const a = L.edges[i], b = L.edges[i + 1]; if (Math.abs(Math.abs(M[3 * a]) - 1) < 1e-9 && Math.abs(M[3 * a] - M[3 * b]) < 1e-9) edgesB++; }
+    const left = t.ex().byName['Left edge'], sl0 = t.api().screen(left.nodes[0]); let sl1 = sl0; left.nodes.forEach((n) => { const s1 = t.api().screen(n); if (Math.hypot(s1[0] - sl0[0], s1[1] - sl0[1]) > Math.hypot(sl1[0] - sl0[0], sl1[1] - sl0[1])) sl1 = s1; });
+    t.drag([Math.min(sl0[0], sl1[0]) - 6, Math.min(sl0[1], sl1[1]) - 6], [Math.max(sl0[0], sl1[0]) + 6, Math.max(sl0[1], sl1[1]) + 6]);
+    ok(nsel(t) >= edgesB, 'a thin box along the left edge takes its ' + edgesB + ' element edges (' + nsel(t) + ')');
+    t.click('[data-ms="support"]'); t.frame();
+    ok(t.doc.querySelector('#oSSupport [data-pk="sel"]').classList.contains('on') && sel(t, '#psupBtns button').map((b) => b.textContent).join() === 'Free,Fixed,Pinned,Hold X,Hold Y,Hold Z', 'Support offers Free, Fixed, Pinned and Hold X, Y or Z for the selection');
+    t.click('[data-psup="fix"]');
+    ok(t.cfg().psup.length === nsel(t) && t.cfg().psup.every((s) => s.k === 'fix' && s.t === 'e') && /^Fixed on \d+ edges\.$/.test(toast(t)), 'Fixed holds each selected edge (' + toast(t) + ')');
+    ok(t.doc.querySelector('[data-psup="fix"]').classList.contains('on'), 'and shows as on');
+    t.frame(); ok(t.texts.some((x) => /^Fixed, \d+$/.test(x)), 'the held edges are drawn and named once, with how many');
+    t.click('[data-psup="z"]'); ok(t.cfg().psup.every((s) => s.k === 'z'), 'Hold Z replaces it');
+    t.click('[data-psup="free"]'); ok(t.cfg().psup.length === 0, 'Free takes it off');
+    t.click('[data-psup="fix"]');
+    t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'it solves with the edge held');
+    /* Erase, Undo, saved, and a finer mesh */
     t.click('[data-ms="erase"]'); t.frame(); const sn = t.api().screen(c0);
-    t.tapScreen(sn[0], sn[1]); ok(t.cfg().pts.length === 2 && t.cfg().pts.every((p) => p.t !== 'n') && /^Load removed from the node\.Undo$/.test(toast(t)), 'Erase takes the point force off (' + toast(t) + ')');
-    t.click('#bSUndo'); ok(t.cfg().pts.length === 3, 'Undo brings it back');
-    /* saved, and a finer mesh */
+    t.tapScreen(sn[0], sn[1]); ok(!t.cfg().pts.some((p) => p.t === 'n') && /^Load removed from the node\.Undo$/.test(toast(t)), 'Erase takes the point force off (' + toast(t) + ')');
+    t.click('#bSUndo'); ok(t.cfg().pts.some((p) => p.t === 'n'), 'Undo brings it back');
+    const nPts = t.cfg().pts.length, nSup = t.cfg().psup.length;
     const saved = JSON.parse(t.win.localStorage.getItem(KEY));
-    ok(saved.cfg.plate.pts.length === 3, 'the placed loads are saved');
+    ok(saved.cfg.plate.pts.length === nPts && saved.cfg.plate.psup.length === nSup, 'the placed loads and supports are saved');
     t.api().level(2); t.frame();
-    ok(t.cfg().pts.length === 1 && t.cfg().pts[0].t === 'n' && Math.hypot(...t.cfg().pts[0].at) < 1e-9 && /2 loads on element edges or faces were taken off/.test(toast(t)), 'on a finer mesh the point force stays and the edge and face loads go, with a message (' + toast(t) + ')');
+    ok(t.cfg().pts.length === 1 && t.cfg().pts[0].t === 'n' && t.cfg().psup.length === 0 && nsel(t) === 0 && /taken off/.test(toast(t)), 'on a finer mesh the point force stays, edge and face loads and supports go, with a message, and the selection clears (' + toast(t) + ')');
     t.close();
     t = H.open({ storage: { [KEY]: JSON.stringify(Object.assign(saved, { open: true, id: 'plate' })) } }); await t.wait(10);
-    ok(t.cfg().pts.length === 3 && t.cfg().pts[0].d.join() === '1,0,0', 'they come back when the app opens again');
-    saved.cfg.plate.pts.push({ t: 'n', at: [0, 0, 0], v: 5, d: [0, 0, 0], lv: 1 }, { t: 'x', at: [0, 0, 0], v: 5, d: [0, 0, 1], lv: 1 }, { t: 'n', at: [0.0123, 0, 0], v: 5, d: [0, 0, 1], lv: 1 }, { t: 'f', at: [0, 0, 0], v: -3, d: 'n', lv: 1 });
+    ok(t.cfg().pts.length === nPts && t.cfg().psup.length === nSup && t.cfg().pts.some((p) => p.d === 'w'), 'they come back when the app opens again');
+    saved.cfg.plate.pts.push({ t: 'n', at: [0, 0, 0], v: 5, d: [0, 0, 0], lv: 1 }, { t: 'x', at: [0, 0, 0], v: 5, d: [0, 0, 1], lv: 1 }, { t: 'n', at: [0.0123, 0, 0], v: 5, d: [0, 0, 1], lv: 1 }, { t: 'f', at: [0, 0, 0], v: -3, d: 'n', lv: 1 }, { t: 'e', at: [0, 0, 0], v: 3, d: 'w', wd: [1, 0, 0], lv: 1 });
+    saved.cfg.plate.psup.push({ t: 'n', at: [0, 0, 0], k: 'nail', lv: 1 }, { t: 'n', at: [0.0123, 0, 0], k: 'fix', lv: 1 });
     t.close(); t = H.open({ storage: { [KEY]: JSON.stringify(saved) } }); await t.wait(10);
-    ok(t.cfg().pts.length === 3 && t.errors.length === 0, 'saved loads that make no sense are dropped');
+    ok(t.cfg().pts.length === nPts && t.cfg().psup.length === nSup && t.errors.length === 0, 'saved loads and supports that make no sense are dropped');
     t.close();
-    /* a solid: pressure on a face of the bar pushes into it; the named force can take a vector */
-    t = H.open({ hash: '#beam' }); await t.wait(10); t.click('[data-ms="load"]'); t.click('[data-pk="f"]'); t.frame();
-    const bx = t.ex(), BL = X(t).pickList(bx), BX = bx.model.X; let bi = -1, bz = -1;
+    /* a solid: pressure on a face of the bar pushes into it; wind; the named force can take a vector */
+    t = H.open({ hash: '#beam' }); await t.wait(10); pickSel(t, 'f');
+    const bx = t.ex(), BL = X(t).pickList(bx); let bi = -1;
     for (let i = 0; i < BL.quads.length; i++) if (Math.abs(BL.fmid[3 * i + 2] - 0.2) < 1e-9 && Math.abs(BL.fmid[3 * i] - 1) < 0.15 && Math.abs(BL.fmid[3 * i + 1]) < 0.1) { bi = i; break; }
-    const sb = scrOf(t, BL.quads[bi]); t.tapScreen(sb[0], sb[1]); P = t.cfg().pts;
-    ok(P.length === 1 && P[0].t === 'f' && Math.abs(P[0].at[2] - 0.2) < 1e-9 && t.text('pickSUnit') === 'MPa' && t.hidden('bPFlip'), 'on the solid a tap on the top face puts 1 MPa on it, with no Other side');
+    const sb = scrOf(t, BL.quads[bi]); t.tapScreen(sb[0], sb[1]);
+    t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); P = t.cfg().pts;
+    ok(P.length === 1 && P[0].t === 'f' && Math.abs(P[0].at[2] - 0.2) < 1e-9 && t.text('pickSUnit') === 'MPa' && t.hidden('bPFlip'), 'on the solid the top face takes 1 MPa, with no Other side');
     T = tot(t); ok(T[2] < 0 && Math.abs(T[0]) < 1e-6, 'it pushes down into the bar');
-    t.click('[data-pk="part"]'); t.tapRegion('Free end'); t.click('[data-ds="vec"]');
+    t.click('[data-pd="w"]'); t.setInput('pv0', '0'); t.setInput('pv1', '0'); t.setInput('pv2', '-1');
+    ok(/looks into the wind/.test(t.text('pvComp')) && tot(t)[2] < 0, 'wind blowing down reaches the top face');
+    t.setInput('pv2', '1'); ok(/looks away/.test(t.text('pvComp')) && Math.abs(tot(t)[2]) < 1e-9, 'wind blowing up does not');
+    t.frame(); ok(t.texts.indexOf('no wind') >= 0, 'and the face is marked with no wind');
+    t.click('[data-ms="support"]'); ok(sel(t, '#psupBtns button').map((b) => b.textContent).join() === 'Free,Fixed,Hold X,Hold Y,Hold Z', 'a solid has no Pinned');
+    t.click('[data-pk="part"]'); t.click('[data-ms="load"]'); t.click('[data-pk="part"]'); t.tapRegion('Free end'); t.click('[data-ds="vec"]');
     ok(!t.hidden('vecS') && t.doc.querySelector('[data-ds="vec"]').classList.contains('on'), 'the named force has a Vector chip too');
     t.setInput('vs0', '0'); t.setInput('vs1', '1'); t.setInput('vs2', '-1');
     const fl = t.cfg().loads.filter((l) => l.r === 'Free end')[0];
@@ -689,16 +744,20 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.click('[data-ds="2-"]'); ok(!t.cfg().loads.filter((l) => l.r === 'Free end')[0].dv && t.hidden('vecS'), 'an axis chip ends the vector');
     t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, 'the solid solves');
     t.close();
-    /* every example takes a load on a node, an edge and a face, and solves */
+    /* every example: a node, an edge and a face selected and loaded, a face held by a box, and it solves */
     for (const id of IDS) {
-      t = H.open({ hash: '#' + id }); await t.wait(10); t.click('[data-ms="load"]'); t.frame();
+      t = H.open({ hash: '#' + id }); await t.wait(10); t.frame();
       const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
       for (let i = 0; i < N; i++) { if (!t.api().visible(i)) continue; const s1 = t.api().screen(i); const d = -Math.hypot(s1[0] - 195, s1[1] - 260); if (n < 0 || d > best) { best = d; n = i; } }
       const sp = t.api().screen(n);
-      t.click('[data-pk="n"]'); t.tapScreen(sp[0], sp[1]); t.click('[data-pk="e"]'); t.tapScreen(sp[0] + 3, sp[1] + 3); t.click('[data-pk="f"]'); t.tapScreen(sp[0] + 6, sp[1] + 8);
+      for (const [f, dx, dy] of [['n', 0, 0], ['e', 3, 3], ['f', 6, 8]]) { pickSel(t, f); t.tapScreen(sp[0] + dx, sp[1] + dy); t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); }
       const kinds = t.cfg().pts.map((p) => p.t).sort().join('');
-      ok(kinds === 'efn', id + ': a node, an edge and a face can each take a load (' + kinds + ')');
-      t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, id + ': solves with them: ' + t.errors.join(' | '));
+      ok(kinds === 'efn', id + ': a node, an edge and a face can each be selected and loaded (' + kinds + ')');
+      t.click('[data-ms="load"]'); t.click('[data-pd="w"]'); ok(t.cfg().pts.find((p) => p.t === 'f').d === 'w', id + ': the face can take wind');
+      pickSel(t, 'f'); t.click('.selClr'); t.click('[data-sw="box"]'); t.drag([sp[0] - 60, sp[1] - 60], [sp[0] + 60, sp[1] + 60]);
+      ok(nsel(t) > 0, id + ': a box selects faces (' + nsel(t) + ')');
+      t.click('[data-sw="tap"]'); t.click('[data-ms="support"]'); t.click('[data-psup="fix"]'); ok(t.cfg().psup.length === nsel(t), id + ': the boxed faces can be held');
+      t.api().solve(); await solved(t); ok(t.ui().result && t.errors.length === 0, id + ': solves with them: ' + t.errors.join(' | ') + ' ' + toast(t));
       t.close();
     }
   }

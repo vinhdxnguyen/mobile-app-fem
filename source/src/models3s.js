@@ -107,7 +107,7 @@ var FEMSX = (function (F) {
   function flexD(m) { return m.E * m.t * m.t * m.t / (12 * (1 - m.nu * m.nu)); }
   function sameSup(cfg, names, key) { for (var i = 0; i < names.length; i++) if ((cfg.sup[names[i]] || 'free') !== key) return false; return true; }
   /* true when the only loads are the ones listed, as region:kind pairs, and the weight is off (or on, when g is true) */
-  function placed(cfg) { return Array.isArray(cfg.pts) && cfg.pts.some(function (p) { return p.v > 0; }); }
+  function placed(cfg) { return (Array.isArray(cfg.pts) && cfg.pts.some(function (p) { return p.v > 0; })) || (Array.isArray(cfg.psup) && cfg.psup.some(function (s) { return !!PSUP[s.k]; })); }
   function onlyLoads(cfg, list, g) {
     if (!!cfg.g !== !!g || placed(cfg)) return false;
     var live = cfg.loads.filter(function (l) { return l.v !== 0; });
@@ -415,6 +415,7 @@ var FEMSX = (function (F) {
   /* The unit direction a placed load pushes in, at the entity it sits on. */
   function pickDir(ex, p, ent) {
     if (Array.isArray(p.d)) { var l = Math.hypot(p.d[0], p.d[1], p.d[2]); return [p.d[0] / l, p.d[1] / l, p.d[2] / l]; }
+    if (p.d === 'w') { var w = windOn(ex, p, ent); return w.u; }
     var X = ex.model.X;
     if (ex.kind === 'shell') { var R = F.frame4(F.elemX(ex.model, ent.el, 4)).R, s = p.s === -1 ? -1 : 1; return [s * R[6], s * R[7], s * R[8]]; }
     /* a solid: pressure pushes into it, against the outward normal of the face at its middle (the corners turn anticlockwise seen from outside) */
@@ -423,17 +424,42 @@ var FEMSX = (function (F) {
     var c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], cl = Math.hypot(c[0], c[1], c[2]) || 1;
     return [-c[0] / cl, -c[1] / cl, -c[2] / cl];
   }
+  /* Wind on a face: it pushes only on a face that looks into the wind, along the normal and into the face,
+     with p·max(0, −n·d) where n is the outward normal and d the way the wind blows. A shell has two sides, so the side that looks into the wind takes it.
+     Returns { f: the pressure that acts, u: the unit way it pushes }. */
+  function windOn(ex, p, ent) {
+    var d = p.wd, dl = Math.hypot(d[0], d[1], d[2]), n;
+    d = [d[0] / dl, d[1] / dl, d[2] / dl];
+    if (ex.kind === 'shell') { var R = F.frame4(F.elemX(ex.model, ent.el, 4)).R; n = [R[6], R[7], R[8]]; }
+    else { var q = pickDir(ex, { t: 'f', d: 'n' }, ent); n = [-q[0], -q[1], -q[2]]; }
+    var c = n[0] * d[0] + n[1] * d[1] + n[2] * d[2];
+    if (ex.kind === 'shell') { var sg = c >= 0 ? 1 : -1; return { f: Math.abs(c) > 1e-9 ? p.v * Math.abs(c) : 0, u: [sg * n[0], sg * n[1], sg * n[2]], c: c }; }
+    return { f: -c > 1e-9 ? -p.v * c : 0, u: [-n[0], -n[1], -n[2]], c: c };
+  }
   /* Adds the nodal forces of a placed load to F (consistent forces: half of q·L to each end of an edge, the face integrated at 2x2 points). Returns the total force, or null. */
   function pickForce(ex, p, Fv) {
     var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, ent = pickEnt(ex, p), k;
-    if (!ent || !(p.v > 0)) return null;
+    if (!ent || !(p.v > 0) || (p.d === 'w' && (p.t !== 'f' || !Array.isArray(p.wd)))) return null;
     var u = pickDir(ex, p, ent), tot = [0, 0, 0], G = new Float64Array(Fv.length);
-    if (p.t === 'n') for (k = 0; k < 3; k++) G[ent.n * nd + k] += p.v * u[k];
+    if (p.d === 'w') {
+      var w = windOn(ex, p, ent), tr = [w.f * w.u[0], w.f * w.u[1], w.f * w.u[2]];
+      if (w.f > 0) { if (ex.kind === 'shell') F.shellArea(model, [ent.el], tr, G); else F.solidFace(model, [ent.el], 't', tr, G); }
+    }
+    else if (p.t === 'n') for (k = 0; k < 3; k++) G[ent.n * nd + k] += p.v * u[k];
     else if (p.t === 'e') for (k = 0; k < 3; k++) { var h = p.v * ent.len * u[k] / 2; G[ent.a * nd + k] += h; G[ent.b * nd + k] += h; }
     else if (ex.kind === 'shell') { if (p.d === 'n') F.shellPressure(model, [ent.el], p.v * (p.s === -1 ? -1 : 1), G); else F.shellArea(model, [ent.el], [p.v * u[0], p.v * u[1], p.v * u[2]], G); }
     else { if (p.d === 'n') F.solidFace(model, [ent.el], 'p', p.v, G); else F.solidFace(model, [ent.el], 't', [p.v * u[0], p.v * u[1], p.v * u[2]], G); }
     for (var i = 0; i < G.length; i++) if (G[i]) { Fv[i] += G[i]; if (i % nd < 3) tot[i % nd] += G[i]; }
     return tot;
+  }
+  /* the nodes of a picked node, edge or face, and how a support placed there holds them */
+  var PSUP = { fix: ALL, pin: PIN, x: UX, y: UY, z: UZ };
+  function pickNodes(ent) { return !ent ? [] : ent.n !== undefined ? [ent.n] : ent.q ? ent.q.slice() : [ent.a, ent.b]; }
+  function pickHold(ex, s, fix, nd) {
+    var m = PSUP[s && s.k]; if (!m) return 0;
+    var ns = pickNodes(pickEnt(ex, s));
+    ns.forEach(function (n) { for (var d = 0; d < nd; d++) if (m >> d & 1) fix[n * nd + d] = 1; });
+    return ns.length;
   }
   function supportOf(r, key) { for (var i = 0; i < r.sup.length; i++) if (r.sup[i].k === key) return r.sup[i]; return null; }
   function conditions(ex, cfg) {
@@ -444,6 +470,7 @@ var FEMSX = (function (F) {
       var s = supportOf(r, cfg.sup[r.name]); if (!s) return;
       r.nodes.forEach(function (n) { for (d = 0; d < nd; d++) if (s.m >> d & 1) fix[n * nd + d] = 1; });
     });
+    if (Array.isArray(cfg.psup)) cfg.psup.forEach(function (s) { pickHold(ex, s, fix, nd); });
     cfg.loads.forEach(function (l) {
       var r = ex.byName[l.r]; if (!r || !l.v) return;
       if (l.k === 'q') { r.torque(Fv, l.v); return; }
@@ -673,6 +700,6 @@ var FEMSX = (function (F) {
     return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
-  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode };
+  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

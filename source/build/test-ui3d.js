@@ -610,6 +610,21 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#details3 [data-x3]');
   t.click('#b3Water');
   ok('W water sheet opens with the values', !t.hidden('water3') && t.doc.getElementById('in3Draft').value === '20' && /ballast that balances them/.test(t.text('w3Line')), t.text('w3Line'));
+  ok('W the sheet shows the main fields first and keeps the rest under More settings', !t.hidden('w3Main') && !t.hidden('w3WaveF') && t.hidden('w3More') && t.text('b3WMore') === 'More settings', t.text('b3WMore'));
+  t.click('#b3WMore');
+  ok('W More settings opens topside, density, depth, phase, CD and CM', !t.hidden('w3More') && t.text('b3WMore') === 'Fewer settings' && t.doc.getElementById('in3WRho').value === '1025' && t.doc.getElementById('in3Depth').value === '200');
+  t.setInput('in3CD', 1.5, 'change'); t.setInput('in3Depth', 100, 'change');
+  ok('W a value under More settings is taken', t.S().water.CD === 1.5 && t.S().water.h === 100);
+  t.click('#b3WUsual');
+  ok('W Use the usual values puts them back', t.S().water.CD === 1 && t.S().water.h === 200 && t.doc.getElementById('in3Depth').value === '200' && /usual values/.test(t.text('toast3')), t.text('toast3'));
+  t.click('#b3WUsual'); ok('W pressing it again says so', /already the usual/.test(t.text('toast3')));
+  t.png('out/3d-water-sheet-more.png');
+  t.click('#b3WMore'); ok('W Fewer settings hides them again', t.hidden('w3More'));
+  t.click('#sw3Wave'); ok('W with the wave off its fields are hidden', !t.S().water.wave && t.hidden('w3WaveF'));
+  t.click('#sw3Wave'); ok('W and back on they show', t.S().water.wave && !t.hidden('w3WaveF'));
+  t.click('#sw3Water'); ok('W out of the water only the switch shows', !t.S().water.on && t.hidden('w3Main'));
+  t.click('#sw3Water'); ok('W back in the water', t.S().water.on && !t.hidden('w3Main'));
+  t.png('out/3d-water-sheet.png');
   const bal = Math.round(w.ballast / 1000);
   t.click('[data-wh3="ballast"]');
   ok('W switching to ballast keeps where it floats', t.S().water.how === 'ballast' && t.S().water.ballast === bal && /floats at 20 m draft/.test(t.text('w3Line')), t.text('w3Line'));
@@ -676,6 +691,108 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('W a zero or broken saved vector is dropped, a good one kept', !S2.loads[0].d && !S2.loads[1].d && S2.loads[2].d.join() === '0,1,0');
   ok('W no errors after loading', t.errors.length === 0, t.errors);
   t.close();
+  }
+
+  // ---------- X. Select points, members and hull faces; supports and loads on the selection; pressure and wind on faces ----------
+  {
+    let t = open(O({ hash: '#floater' })); await t.wait(120); t.frame();
+    const api = t.api(), SK = () => api.skin(), M = () => api.model();
+    const mid = (f) => { const p = f.v.map((v) => api.screen(v)); return [p.reduce((a, b) => a + b[0], 0) / p.length, p.reduce((a, b) => a + b[1], 0) / p.length]; };
+    const L = () => t.ui().sel3.L;
+    ok('X the floater has Select between View and Support', [...t.doc.querySelectorAll('#tools3 button')].map((b) => b.textContent).join() === 'View,Select,Support,Load,Erase,Solve,Modes');
+    t.click('[data-m3="select"]'); t.frame();
+    ok('X Select offers Point, Member and Hull face, Tap or Box', t.shown('#o3Select') && [...t.doc.querySelectorAll('[data-f3]')].map((b) => b.textContent).join() === 'Point,Member,Hull face' && [...t.doc.querySelectorAll('[data-w3]')].map((b) => b.textContent).join() === 'Tap,Box');
+    ok('X with nothing selected it says what to do', /Tap points to select them/.test(t.text('sel3Txt')) && t.hidden('b3SelClr'));
+    t.tapNode('c1:0'); ok('X a tap selects a point', L().p.join() === 'c1:0' && /selected$/.test(t.text('sel3Txt')) && !t.hidden('b3SelClr'));
+    t.tapNode('c1:0'); ok('X a second tap drops it', L().p.length === 0);
+    t.tapNode('c1:0'); t.tapNode('c2:0'); t.tapNode('c3:0'); t.tapNode('c0:6'); ok('X four points selected', L().p.length === 4 && t.text('sel3Txt') === '4 points selected');
+    /* supports on the selection */
+    t.click('[data-m3="support"]'); t.click('[data-s3="water"]');
+    ok('X Support offers to put it on the selected points', !t.hidden('b3SupSel') && t.text('b3SupSel') === 'Put on the 4 selected points');
+    t.S().supports = []; t.click('#b3SupSel');
+    ok('X water springs go on the three column feet; the tower top is on the centre column, so under it', t.S().supports.filter((q) => q.type === 'water').map((q) => q.key).sort().join() === 'c0:0,c1:0,c2:0,c3:0', JSON.stringify(t.S().supports) + t.text('toast3'));
+    t.click('[data-m3="select"]'); t.click('.chip#b3SelClr'); t.tapNode('c1:2'); t.click('[data-m3="support"]'); t.click('[data-s3="hold"]'); t.click('#b3SupSel');
+    ok('X a sideways hold on the selected point', t.S().supports.some((q) => q.key === 'c1:2' && q.type === 'hold'));
+    /* a force on selected points */
+    t.click('[data-m3="select"]'); t.click('#b3SelClr'); t.tapNode('c1:6'); t.tapNode('c2:6');
+    t.click('[data-m3="load"]'); t.click('[data-k3="F"]'); t.setInput('load3Val', '1.5'); t.click('[data-d3="0+"]');
+    ok('X Load offers to put the force on the 2 selected points', !t.hidden('b3Apply') && t.text('b3Apply') === 'Put on the 2 selected points');
+    const nl = t.S().loads.length; t.click('#b3Apply');
+    ok('X a 1.5 MN force goes on each', t.S().loads.length === nl + 2 && t.S().loads.slice(-2).every((q) => q.kind === 'F' && q.val === 1.5 && q.axis === 0), JSON.stringify(t.S().loads));
+    t.click('[data-k3="q"]'); ok('X a line load needs members: no button with only points selected', t.hidden('b3Apply'));
+    /* members */
+    t.click('[data-m3="select"]'); t.click('[data-f3="m"]'); ok('X the member list starts empty', L().m.length === 0 && /Tap columns, pontoons or struts/.test(t.text('sel3Txt')));
+    const pm = M().members.find((m) => m.type === 'pon' && m.idx === 1) || M().members.find((m) => m.type === 'pon'), axl = SK().axes.filter((a) => a.member === pm.id), axp = axl[axl.length >> 1], ap = api.screen(axp.v[1]);
+    t.tapScreen(ap[0], ap[1]); ok('X a tap selects a pontoon', L().m.length === 1 && L().m[0] === pm.key, L().m.join() + ' vs ' + pm.key);
+    t.click('[data-m3="load"]'); t.click('[data-k3="q"]'); t.setInput('load3Val', '20'); t.click('[data-d3="2-"]'); t.click('#b3Apply');
+    ok('X a 20 kN/m line load goes on the member', t.S().dloads.some((q) => q.member === L().m[0] && q.val === -20 && q.axis === 2), JSON.stringify(t.S().dloads));
+    /* hull faces: tap, then pressure */
+    t.click('[data-m3="select"]'); t.click('[data-f3="f"]'); t.frame();
+    const B = SK().faces.map((f, i) => i).filter((i) => SK().faces[i].kind === 'wall' && M().members[SK().faces[i].member].key === 'col1');
+    let hit = -1; for (const i of B) { const m = mid(SK().faces[i]); t.tapScreen(m[0], m[1]); if (L().f[0] === SK().faces[i].key) { hit = i; break; } t.click('#b3SelClr'); }
+    ok('X a tap selects a face of the hull', hit >= 0 && L().f[0] === SK().faces[hit].key && /^Face of outer column 1 at x/.test(t.text('sel3Txt')), t.text('sel3Txt') + ' ' + L().f.join());
+    const m0 = mid(SK().faces[hit]); t.tapScreen(m0[0], m0[1]); ok('X tapped again it is dropped', L().f.length === 0); t.tapScreen(m0[0], m0[1]);
+    t.click('[data-m3="load"]'); t.click('[data-k3="p"]');
+    ok('X Pressure has Normal and Wind, in kPa, with no axis chips', !t.hidden('p3Dir') && t.hidden('dirs3') && t.text('load3Unit') === 'kPa' && t.hidden('wind3') && !t.hidden('b3Apply') && t.text('b3Apply') === 'Put on the selected face');
+    t.setInput('load3Val', '10'); t.click('#b3Apply');
+    const g = SK().faces[hit].g, fq = t.S().floads.find((q) => q.f === SK().faces[hit].key);
+    ok('X 10 kPa goes on the face, normal to it', !!fq && fq.val === 10 && !fq.d);
+    t.click('[data-m3="view"]'); t.click('#b3Solve'); await t.wait(50);
+    const fs = api.FEM3.faceLoads(M(), SK(), [{ face: hit, p: 10e3 }]);
+    near('X the face pushes p A into the hull', -(fs.F[0] * g.n[0] + fs.F[1] * g.n[1] + fs.F[2] * g.n[2]), 10e3 * g.A, 1e-9);
+    ok('X it solves with the pressure', !!t.ui().result && t.errors.length === 0, t.text('toast3'));
+    const Mo = M(); ok('X the face load reaches the frame of column 1', fs.eloads.length + fs.loads.length > 0 && fs.eloads.every((q) => Mo.elems[q.e].member === Mo.members.find((m) => m.key === 'col1').id));
+    /* a box takes the faces that are fully inside it and seen */
+    t.click('[data-m3="select"]'); t.click('#b3SelClr'); t.click('[data-w3="box"]'); const az = t.cam().az;
+    t.drag([5, 5], [t.W - 5, t.H - 5]);
+    const nBox = L().f.length;
+    ok('X a box round the whole floater selects the faces it can see, and does not turn the view', nBox > 100 && nBox < SK().faces.length && t.cam().az === az && /faces added/.test(t.text('toast3')), nBox + ' ' + t.text('toast3'));
+    const B2 = { d: (() => { const ca = Math.cos(az), sa = Math.sin(az), ce = Math.cos(t.cam().el), se = Math.sin(t.cam().el); return [ce * ca, ce * sa, se]; })() };
+    ok('X every boxed face looks at the eye', L().f.every((k) => { const f = SK().faces.find((q) => q.key === k); return f.g.n[0] * B2.d[0] + f.g.n[1] * B2.d[1] + f.g.n[2] * B2.d[2] > 0 && f.kind !== 'bulk'; }));
+    t.click('#b3SelClr'); t.drag([m0[0] - 3, m0[1] - 3], [m0[0] + 3, m0[1] + 3]); ok('X a box smaller than a face takes nothing', L().f.length === 0 && /Nothing new/.test(t.text('toast3')));
+    t.drag([5, 5], [t.W - 5, t.H - 5]);
+    /* wind on the boxed faces */
+    t.click('[data-m3="load"]'); t.click('[data-k3="p"]'); t.click('[data-pw="1"]');
+    ok('X Wind shows its direction and a speed box', !t.hidden('wind3') && t.doc.getElementById('w3v0').value === '1' && t.doc.getElementById('w3v1').value === '0');
+    t.setInput('w3Spd', '30'); near('X a wind of 30 m/s is 0.551 kPa', +t.doc.getElementById('load3Val').value, 0.55125, 1e-9);
+    t.setInput('w3v0', '0'); t.setInput('w3v1', '0'); t.setInput('w3v2', '0'); ok('X a zero wind direction is refused', /not 0/.test(t.text('w3Txt')));
+    const nf0 = t.S().floads.length; t.click('#b3Apply'); ok('X and nothing is put on', t.S().floads.length === nf0 && /zero/.test(t.text('toast3')));
+    t.setInput('w3v0', '1');
+    t.click('#b3Apply'); const W = t.S().floads.filter((q) => q.d);
+    ok('X wind along +X goes on every boxed face', W.length === nBox && W.every((q) => q.d.join() === '1,0,0' && Math.abs(q.val - 0.55125) < 1e-9));
+    ok('X the message says how many faces the wind reaches', /The wind reaches \d+ of the \d+ faces/.test(t.text('toast3')), t.text('toast3'));
+    const items = W.map((q) => ({ face: SK().faces.findIndex((f) => f.key === q.f), p: q.val * 1e3, d: q.d }));
+    const wF = api.FEM3.faceLoads(M(), SK(), items).F;
+    ok('X the wind pushes along +X only on faces that look into it', wF[0] > 0 && items.every((it) => { const f = SK().faces[it.face]; return f.g.n[0] < 1e-9 || api.FEM3.facePress(f.g, 1, it.d) === 0; }));
+    t.frame(); ok('X the faces are drawn with their wind, named once', t.texts.some((x) => /^551 Pa wind, \d+ faces$/.test(x)) && t.texts.some((x) => /^no wind, \d+ faces$/.test(x)), t.texts.filter((x) => /wind/.test(x)).join(' | '));
+    t.click('[data-m3="view"]'); t.click('#b3Solve'); await t.wait(50); ok('X it solves with the wind', !!t.ui().result && t.errors.length === 0, t.text('toast3'));
+    /* a tap puts pressure on one face; Erase takes it off */
+    t.click('[data-m3="load"]'); t.click('[data-k3="p"]'); t.click('[data-pw="0"]'); t.setInput('load3Val', '5'); t.frame();
+    const c2 = SK().faces.findIndex((f) => f.kind === 'wall' && M().members[f.member].key === 'col2' && t.S().floads.every((q) => q.f !== f.key) && (() => { const m = mid(f); return api.FEM3 && m[0] > 0; })());
+    let tapped = null; for (let i = 0; i < SK().faces.length && !tapped; i++) { const f = SK().faces[i]; if (f.kind !== 'wall' || t.S().floads.some((q) => q.f === f.key)) continue; const n0 = t.S().floads.length, m = mid(f); t.tapScreen(m[0], m[1]); if (t.S().floads.length > n0) { tapped = t.S().floads[t.S().floads.length - 1]; tapped.at = m; } }
+    ok('X in Load a tap on a face puts 5 kPa on it', !!tapped && tapped.val === 5 && !tapped.d && /^Pressure 5 kPa on a face of/.test(t.text('toast3')), t.text('toast3'));
+    const tm = tapped.at; delete tapped.at;
+    t.click('[data-m3="erase"]'); t.frame(); t.tapScreen(tm[0], tm[1]);
+    ok('X Erase takes the pressure off the face', !t.S().floads.some((q) => q.f === tapped.f) && /^Pressure removed from a face of/.test(t.text('toast3')), t.text('toast3') + ' ' + tapped.f + ' ' + t.ui().mode + ' ' + t.S().floads.filter((q) => q.f === tapped.f).length);
+    /* saved, reloaded, bad values dropped; a new case clears them */
+    await t.wait(500);
+    const saved = JSON.parse(t.win.localStorage.getItem('femsketch3d.v1'));
+    ok('X face loads are saved', saved.floads.length === t.S().floads.length && saved.floads.some((q) => q.d));
+    t.close();
+    saved.floads.push({ f: 'nowhere/wall/1', val: 3 }, { f: saved.floads[0].f, val: -3 }, { f: saved.floads[0].f, val: 3, d: [0, 0, 0] }, { f: 5, val: 3 });
+    t = open(O({ storage: { 'femsketch3d.v1': JSON.stringify(Object.assign(saved, { open: true })) } })); await t.wait(120);
+    ok('X they come back, and saved face loads that make no sense are dropped', t.S().floads.length === saved.floads.length - 4 && t.errors.length === 0, t.S().floads.length + ' vs ' + (saved.floads.length - 4));
+    t.click('#b3Menu'); t.click('[data-c3="thrust"]'); ok('X with face loads on, a ready-made case asks for a second tap', t.S().floads.length > 0); t.click('[data-c3="thrust"]'); ok('X a ready-made case clears them', t.S().floads.length === 0);
+    t.close();
+    /* every case takes a face pressure from the selection and solves */
+    for (const c of ['thrust', 'blocks', 'waves']) {
+      t = open(O({ hash: '#floater' })); await t.wait(120); t.click('#b3Menu'); t.click('[data-c3="' + c + '"]'); t.click('[data-x3]'); t.frame();
+      t.click('[data-m3="select"]'); t.click('[data-f3="f"]'); t.click('[data-w3="box"]'); t.drag([5, 5], [t.W - 5, t.H - 5]);
+      t.click('[data-m3="load"]'); t.click('[data-k3="p"]'); t.click('[data-pw="1"]'); t.setInput('w3Spd', '40'); t.click('#b3Apply');
+      t.click('[data-m3="view"]'); t.click('#b3Solve'); await t.wait(50);
+      ok('X ' + c + ': wind on the boxed faces solves', t.S().floads.length > 100 && !!t.ui().result && t.errors.length === 0, t.text('toast3'));
+      t.close();
+    }
   }
 
   console.log(pass + ' passed, ' + fail + ' failed');

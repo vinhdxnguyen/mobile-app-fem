@@ -909,12 +909,11 @@ var FEM3 = (function () {
   /* Water loads on the floater, as nodal loads and a uniform load per element (global, N and N/m), ready for solve().
      o: {rho, g, zwl, still (true: still-water pressure), wave: {H, T, h, dir, phase} or null, CD, CM (Morison on struts)}.
      Returns {loads: [{n, f[6]}], eloads: [{e, w[3]}], parts: {still, wave, morison}: each {F, M} about the origin, wave (the Airy values)}. */
-  function waterLoads(model, o) {
-    var P = prep(model), N = model.nodes.length, rho = o.rho || 1025, g = o.g || 9.81, zwl = o.zwl, wv = o.wave && o.wave.H > 0 ? airy({ H: o.wave.H, T: o.wave.T, h: o.wave.h, dir: o.wave.dir, phase: o.wave.phase, g: g }) : null;
-    var nodal = new Float64Array(6 * N), eF = P.map(function () { return [0, 0, 0]; }), eM = P.map(function () { return [0, 0, 0]; }), byMember = {};
-    var parts = { still: { F: [0, 0, 0], M: [0, 0, 0] }, wave: { F: [0, 0, 0], M: [0, 0, 0] }, morison: { F: [0, 0, 0], M: [0, 0, 0] } };
+  /* Forces at points of the model, passed on to its frame: a point that belongs to a node goes to that node (with the moment of its offset);
+     a point on a member goes to the nearest element of that member, as a load spread along it and a moment shared by its two ends. */
+  function lumper(model, P) {
+    var N = model.nodes.length, nodal = new Float64Array(6 * N), eF = P.map(function () { return [0, 0, 0]; }), eM = P.map(function () { return [0, 0, 0]; }), byMember = {};
     P.forEach(function (p, e) { (byMember[p.el.member] || (byMember[p.el.member] = [])).push(e); });
-    function sum(part, x, f) { var m = cross(x, f); for (var d = 0; d < 3; d++) { part.F[d] += f[d]; part.M[d] += m[d]; } }
     function toNode(n, x, f) { var nd = model.nodes[n], r = [x[0] - nd.x, x[1] - nd.y, x[2] - nd.z], m = cross(r, f); for (var d = 0; d < 3; d++) { nodal[6 * n + d] += f[d]; nodal[6 * n + 3 + d] += m[d]; } }
     function toMember(mid, x, f) {
       var list = byMember[mid], best = -1, bd = Infinity, bt = 0, i;
@@ -929,6 +928,41 @@ var FEM3 = (function () {
       var c = [(pb.pa[0] + pb.pb[0]) / 2, (pb.pa[1] + pb.pb[1]) / 2, (pb.pa[2] + pb.pb[2]) / 2], m = cross([x[0] - c[0], x[1] - c[1], x[2] - c[2]], f);
       for (var d2 = 0; d2 < 3; d2++) { eF[best][d2] += f[d2]; eM[best][d2] += m[d2]; }
     }
+    function out() {
+      var loads = [], eloads = [];
+      for (var n = 0; n < N; n++) { var f = Array.prototype.slice.call(nodal, 6 * n, 6 * n + 6); if (f.some(function (v) { return v !== 0; })) loads.push({ n: n, f: f }); }
+      P.forEach(function (p, e) {
+        var F = eF[e]; if (F[0] || F[1] || F[2]) eloads.push({ e: e, w: [F[0] / p.L, F[1] / p.L, F[2] / p.L] });
+        var M = eM[e]; if (M[0] || M[1] || M[2]) { loads.push({ n: p.el.a, f: [0, 0, 0, M[0] / 2, M[1] / 2, M[2] / 2] }); loads.push({ n: p.el.b, f: [0, 0, 0, M[0] / 2, M[1] / 2, M[2] / 2] }); }
+      });
+      return { loads: loads, eloads: eloads };
+    }
+    return { toNode: toNode, toMember: toMember, out: out, byMember: byMember };
+  }
+  /* A face of the drawn hull: its outward unit normal, area and centre. */
+  function faceGeo(sk, f) {
+    var v = f.v, V = sk.V, n = [0, 0, 0], c = [0, 0, 0], q;
+    for (q = 0; q < v.length; q++) { var a = V[v[q]], b = V[v[(q + 1) % v.length]]; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); c[0] += a[0] / v.length; c[1] += a[1] / v.length; c[2] += a[2] / v.length; }
+    var l = vlen(n); return { n: l > 0 ? [n[0] / l, n[1] / l, n[2] / l] : [0, 0, 0], A: l / 2, c: c };
+  }
+  /* The pressure a face takes: p pushing into it; with a wind direction d only a face that looks into the wind takes it, p max(0, -n.d). */
+  function facePress(g, p, d) { if (!d) return p; var l = vlen(d), c = l > 0 ? -dot(g.n, d) / l : 0; return c > 1e-9 ? p * c : 0; }   // a face along the wind, to rounding, takes none
+  /* Pressures on faces of the drawn hull, passed to the frame. items: [{face, p (Pa), d (wind direction, or none for pressure normal to the face)}] */
+  function faceLoads(model, sk, items) {
+    var P = prep(model), L = lumper(model, P), F = [0, 0, 0], Mo = [0, 0, 0];
+    items.forEach(function (it) {
+      var f = sk.faces[it.face]; if (!f) return;
+      var g = faceGeo(sk, f), pr = facePress(g, it.p, it.d); if (!(pr > 0)) return;
+      var fv = [-pr * g.A * g.n[0], -pr * g.A * g.n[1], -pr * g.A * g.n[2]], m = cross(g.c, fv);
+      L.toMember(f.member, g.c, fv); for (var d = 0; d < 3; d++) { F[d] += fv[d]; Mo[d] += m[d]; }
+    });
+    var o = L.out(); o.F = F; o.M = Mo; return o;
+  }
+  function waterLoads(model, o) {
+    var P = prep(model), N = model.nodes.length, rho = o.rho || 1025, g = o.g || 9.81, zwl = o.zwl, wv = o.wave && o.wave.H > 0 ? airy({ H: o.wave.H, T: o.wave.T, h: o.wave.h, dir: o.wave.dir, phase: o.wave.phase, g: g }) : null;
+    var LU = lumper(model, P), byMember = LU.byMember, toNode = LU.toNode, toMember = LU.toMember;
+    var parts = { still: { F: [0, 0, 0], M: [0, 0, 0] }, wave: { F: [0, 0, 0], M: [0, 0, 0] }, morison: { F: [0, 0, 0], M: [0, 0, 0] } };
+    function sum(part, x, f) { var m = cross(x, f); for (var d = 0; d < 3; d++) { part.F[d] += f[d]; part.M[d] += m[d]; } }
     function put(tag, x, f) { if (tag.n !== undefined) toNode(tag.n, x, f); else toMember(tag.m, x, f); }
     /* the hull: still-water and wave pressure on its surface */
     hullPieces(model).forEach(function (pc) {
@@ -966,13 +1000,8 @@ var FEM3 = (function () {
         });
       });
     });
-    var loads = [], eloads = [];
-    for (var n = 0; n < N; n++) { var f = Array.prototype.slice.call(nodal, 6 * n, 6 * n + 6); if (f.some(function (v) { return v !== 0; })) loads.push({ n: n, f: f }); }
-    P.forEach(function (p, e) {
-      var F = eF[e]; if (F[0] || F[1] || F[2]) eloads.push({ e: e, w: [F[0] / p.L, F[1] / p.L, F[2] / p.L] });
-      var M = eM[e]; if (M[0] || M[1] || M[2]) { loads.push({ n: p.el.a, f: [0, 0, 0, M[0] / 2, M[1] / 2, M[2] / 2] }); loads.push({ n: p.el.b, f: [0, 0, 0, M[0] / 2, M[1] / 2, M[2] / 2] }); }
-    });
-    return { loads: loads, eloads: eloads, parts: parts, wave: wv, zwl: zwl };
+    var lo = LU.out();
+    return { loads: lo.loads, eloads: lo.eloads, parts: parts, wave: wv, zwl: zwl };
   }
   /* Rigid-body motions of the nodes (6 columns), about point c. */
   function rigidModes(model, c) {
@@ -990,7 +1019,7 @@ var FEM3 = (function () {
   }
 
   return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
-    floater: floater, airy: airy, samples: samples, hullPieces: hullPieces, surfaceForce: surfaceForce, buoyancy: buoyancy, waterlineFor: waterlineFor, waterLoads: waterLoads, rigidModes: rigidModes, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
+    floater: floater, airy: airy, samples: samples, hullPieces: hullPieces, surfaceForce: surfaceForce, buoyancy: buoyancy, waterlineFor: waterlineFor, waterLoads: waterLoads, faceLoads: faceLoads, faceGeo: faceGeo, facePress: facePress, rigidModes: rigidModes, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;
