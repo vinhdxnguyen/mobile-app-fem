@@ -28,7 +28,7 @@
   var KEY = 'femsketch3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
-  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 's', open: false, az: AZ0, el: EL0, cfg: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, open: false, az: AZ0, el: EL0, cfg: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
   var ui = { on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
@@ -41,13 +41,22 @@
 
   /* ---------- saved state ---------- */
   function num(v, lo, hi, dflt) { v = +v; return isFinite(v) && v >= lo && v <= hi ? v : dflt; }
+  /* what a result can be coloured by; the six components are in x y z, the principal stresses in the surface of a shell */
+  var FS = [{ id: 'u', menu: 'Movement' }, { id: 'vm', menu: 'Stress: von Mises' },
+    { id: 'xx', menu: 'σxx', name: 'σxx', signed: true }, { id: 'yy', menu: 'σyy', name: 'σyy', signed: true }, { id: 'zz', menu: 'σzz', name: 'σzz', signed: true },
+    { id: 'xy', menu: 'τxy', name: 'τxy', signed: true }, { id: 'yz', menu: 'τyz', name: 'τyz', signed: true }, { id: 'zx', menu: 'τzx', name: 'τzx', signed: true },
+    { id: 'p1', menu: 'Principal stress, largest σ1', name: 'σ1', signed: true }, { id: 'p3', menu: 'Principal stress, smallest σ3', name: 'σ3', signed: true }];
+  var FACES = [[1, 'Top or outer'], [0, 'Middle'], [-1, 'Bottom or inner']];
+  function fieldOf(id) { for (var i = 0; i < FS.length; i++) if (FS[i].id === id) return FS[i]; return FS[1]; }
+  function faceName() { for (var i = 0; i < FACES.length; i++) if (FACES[i][0] === S.face) return FACES[i][1].toLowerCase() + ' face'; return ''; }
+  function curField() { var f = fieldOf(S.field); return f.signed ? ui.result.field.get(f.id, S.face) : null; }
   function save() { try { S.az = cam.az; S.el = cam.el; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage may be off */ } }
   function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
       if (FEMSX.LIST.some(function (x) { return x.id === d.id; })) S.id = d.id;
-      S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = d.field === 'u' ? 'u' : 's'; S.open = !!d.open;
+      S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = fieldOf(d.field === 's' ? 'vm' : d.field).id; S.face = d.face === -1 || d.face === 0 ? d.face : 1; S.open = !!d.open;
       S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
       if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
       var c = d.clip || {};
@@ -183,7 +192,7 @@
   }
   /* the colour value at a point of a cut face, 0 to 1, as the faces of the skin have it */
   function capT(q) {
-    if (TM === 2) { var r = ui.result, top = r.maxVm; return top > 0 ? (r.vm[q.la] + q.t * (r.vm[q.lb] - r.vm[q.la])) / top : 0; }
+    if (TM === 2) { var cv = ui.cv; return ui.cmap(cv[q.la] + q.t * (cv[q.lb] - cv[q.la])); }
     return TM === 1 ? NT[q.a] + q.t * (NT[q.b] - NT[q.a]) : 0;
   }
   function caps(X, Y, Z, B, style) {
@@ -552,7 +561,8 @@
     if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
       var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
       ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
-      tag(f3(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]) * 1e3) + ' mm', f3(ui.nodeVm[p] / 1e6) + ' MPa', x, y - 30, pal.strong);
+      var pf = fieldOf(S.field), pc = pf.signed ? curField() : null;
+      tag(f3(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]) * 1e3) + ' mm', pc ? pf.name + ' ' + f3(pc.node[p] / 1e6) + ' MPa' : 'von Mises ' + f3(ui.nodeVm[p] / 1e6) + ' MPa', x, y - 30, pal.strong);
     }
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
@@ -574,9 +584,15 @@
       var w = 124, x0 = cw - w - 12 - insR, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0), modes = ui.mode === 'modes';
       for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
-      label('0', x0, y0 - 9, pal.text, 'left');
-      label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : S.field === 'u' ? f3(ui.maxShown * 1e3) + ' mm' : f3(ui.maxShown / 1e6) + ' MPa', x0 + w, y0 - 9, pal.text, 'right');
-      label(modes ? 'Peak at unit modal mass' : S.field === 'u' ? 'Movement' : 'Stress (von Mises)', x0 + w, y0 - 25, pal.text, 'right', true);
+      var lf = modes ? null : fieldOf(S.field);
+      if (lf && lf.signed) {
+        label(f3(-ui.maxShown / 1e6), x0, y0 - 9, pal.text, 'left'); label('0', x0 + w / 2, y0 - 9, pal.text, 'center'); label(f3(ui.maxShown / 1e6), x0 + w, y0 - 9, pal.text, 'right');
+        label(lf.name + (SHELL ? ', ' + faceName() : '') + ', MPa, plus in tension', x0 + w, y0 - 25, pal.text, 'right', true);
+      } else {
+        label('0', x0, y0 - 9, pal.text, 'left');
+        label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : S.field === 'u' ? f3(ui.maxShown * 1e3) + ' mm' : f3(ui.maxShown / 1e6) + ' MPa', x0 + w, y0 - 9, pal.text, 'right');
+        label(modes ? 'Peak at unit modal mass' : S.field === 'u' ? 'Movement' : 'Stress (von Mises)', x0 + w, y0 - 25, pal.text, 'right', true);
+      }
     }
   }
 
@@ -584,14 +600,20 @@
   function nice(v) { for (var i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] <= v) return STEPS[i]; return STEPS[0]; }
   function setField(rescale) {
     var r = ui.result; if (!r) return;
-    var U = r.U, i, k, mx = r.maxU, top = r.maxVm;
+    var U = r.U, i, k, mx = r.maxU, top = r.maxVm, f = fieldOf(S.field), why = f.signed ? r.field.zero(f.id) : '';
+    if (why) { S.field = 'vm'; f = fieldOf('vm'); toast(why + ' The colours show von Mises instead.', 'warn', 7000); }   // kept from another example, but this one cannot have it
     D = new Float32Array(3 * nn);
     for (i = 0; i < nn; i++) { D[3 * i] = U[i * ND]; D[3 * i + 1] = U[i * ND + 1]; D[3 * i + 2] = U[i * ND + 2]; }
     if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
     for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
-    if (S.field === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = mx > 0 ? Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]) / mx : 0; } ui.maxShown = mx; for (i = 0; i < nn; i++) NT[i] = mx > 0 ? Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]) / mx : 0; TM = 1; }
-    else { for (i = 0; i < 4 * nF; i++) FT[i] = top > 0 ? r.vm[FV[i]] / top : 0; ui.maxShown = top; TM = 2; }
+    if (f.id === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = mx > 0 ? Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]) / mx : 0; } ui.maxShown = mx; for (i = 0; i < nn; i++) NT[i] = mx > 0 ? Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]) / mx : 0; TM = 1; }
+    else if (f.id === 'vm') { ui.cv = r.vm; ui.cmap = function (x) { return top > 0 ? x / top : 0; }; for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(r.vm[FV[i]]); ui.maxShown = top; TM = 2; }
+    else {   // a signed stress: 0 in the middle of the colours, the larger end either way at an end
+      var c = curField(), m = Math.max(-c.lo, c.hi); if (!(m > 0)) m = 1;
+      ui.cv = c.v; ui.cmap = function (x) { return 0.5 + x / (2 * m); }; for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(c.v[FV[i]]); ui.maxShown = m; TM = 2;
+    }
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
+    return !!why;
   }
   function replay() { ui.anim = 0; animT0 = clock(); draw(); }
   function warnings() {
@@ -612,8 +634,8 @@
       toast(water ? 'The water level is at or below the lowest point of that surface, so the water presses on nothing. Raise the level.' : r.msg, 'warn', 6000); return false;
     }
     ui.result = r; ui.probe = -1;
-    setField(true); ui.mode = 'result'; sync(); resizeSoon(); replay();
-    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else hideToast();
+    var fell = setField(true); ui.mode = 'result'; sync(); resizeSoon(); replay();
+    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else if (!fell) hideToast();
     return true;
   }
   function solve() {
@@ -831,9 +853,12 @@
       $('tSGrav').classList.toggle('on', !!CFG.g);
     }
     if (ui.result) {
-      $('resSMax').textContent = S.field === 'u' ? 'Largest movement ' + f3(ui.result.maxU * 1e3) + ' mm' : 'Largest stress ' + f3(ui.result.maxVm / 1e6) + ' MPa';
+      var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
+      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + f3(ui.result.maxU * 1e3) + ' mm' : sc ? sf.name + ' ' + f3(sc.lo / 1e6) + ' to ' + f3(sc.hi / 1e6) + ' MPa' : 'Largest stress ' + f3(ui.result.maxVm / 1e6) + ' MPa';
+      $('resSField').value = sf.id;
+      $('faceS').hidden = !(SHELL && sf.signed);
+      each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
       $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
-      each('[data-fs]', function (b) { b.classList.toggle('on', b.getAttribute('data-fs') === S.field); });
     }
     if (ui.modes) {
       var md = ui.modes.list[ui.modeIx];
@@ -888,6 +913,14 @@
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
     h += '<p>Largest movement</p><div class="big">' + f3(r.maxU * 1e3) + ' mm</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     h += '<p>Largest stress (von Mises)</p><div class="big">' + f3(r.maxVm / 1e6) + ' MPa</div><p>at ' + where(r.maxVmAt) + (SHELL ? ', the worse of the two faces of the plate' : '') + '. Tap a point of the picture to read its values.</p>';
+    h += '<h3>Stress components</h3><table><tr><th>MPa</th><th>Lowest</th><th>Highest</th></tr>';
+    FS.forEach(function (f) {
+      if (!f.signed) return;
+      var z = r.field.zero(f.id), q = z ? null : r.field.get(f.id, S.face);
+      h += '<tr' + (f.id === S.field ? ' class="cur"' : '') + '><td>' + f.name + '</td><td>' + (q ? f3(q.lo / 1e6) : '0') + '</td><td>' + (q ? f3(q.hi / 1e6) : 'cannot arise') + '</td></tr>';
+    });
+    h += '</table><p>&sigma; is a normal stress, plus in tension, and &tau; a shear stress, both in the x, y and z axes of the picture. &sigma;1 and &sigma;3 are the largest and smallest principal stresses' +
+      (SHELL ? '. For a plate or shell they are given on its ' + faceName() + ' (pick the face beside the list), and the principal stresses are the two in the surface: a thin wall carries no stress square to its faces, which is also why some components cannot arise in a flat plate.' : ', the normal stresses on the faces that carry no shear.') + '</p>';
     h += '<h3>Check against theory</h3>';
     if (c.length) {
       h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
@@ -956,7 +989,9 @@
       '<label class="val" id="valSWrap" hidden><input id="loadSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadSUnit"></span></label>' +
       '<div class="dirs" id="dirsS" hidden>' + dirs + '</div><button id="tSGrav" class="chip">Own weight</button></div>' +
       '<div id="oSErase" class="orow" hidden><span class="hint">Tap a named edge or face to remove its load or support.</span><button id="bSNoGrav" class="chip" hidden>Remove own weight</button><button id="bSClearAll" class="chip danger">Clear all</button></div>' +
-      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><div class="seg"><button data-fs="s">Stress</button><button data-fs="u">Movement</button></div>' +
+      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><select id="resSField" class="rfield" aria-label="Result to show">' +
+      FS.map(function (f) { return '<option value="' + f.id + '">' + f.menu + '</option>'; }).join('') + '</select>' +
+      '<div class="seg" id="faceS" role="group" aria-label="Face of the plate" hidden>' + FACES.map(function (q) { return '<button data-face="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="bSReplay" class="chip">Replay</button><button id="bSDetails" class="chip">Details</button></div>' +
       '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
@@ -971,7 +1006,7 @@
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>How to use</h3><ol><li><b>Support</b>: tap a named edge or face, then choose how it is held.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value.</li><li><b>Erase</b>: tap a named edge or face to remove its load or support. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
-      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by stress or by movement. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
       '<div id="detailsS" class="sheet" hidden><div class="head"><h2 id="detSTitle">Results</h2><button class="btn" data-xs>Done</button></div><div id="detSBody"></div></div>');
@@ -1064,7 +1099,12 @@
     on('bSNoGrav', 'click', function () { if (CFG.g) erase(1, function () { CFG.g = 0; }, 'Own weight removed.'); });
     on('toastS', 'click', function (e) { if (e.target && e.target.id === 'bSUndo') undoErase(); });
     on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });
-    each('[data-fs]', function (b) { b.addEventListener('click', function () { S.field = b.getAttribute('data-fs'); setField(false); save(); sync(); draw(); }); });
+    $('resSField').addEventListener('change', function () {
+      var f = fieldOf(this.value), why = f.signed && ui.result ? ui.result.field.zero(f.id) : '';
+      if (why) { this.value = S.field; toast(why, 'warn', 7000); return; }   // a stress this model cannot have: say why, and keep the picture
+      S.field = f.id; setField(false); save(); sync(); draw();
+    });
+    each('[data-face]', function (b) { b.addEventListener('click', function () { S.face = +b.getAttribute('data-face'); setField(false); save(); sync(); draw(); }); });
     on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
     on('bSScaleUp', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
     on('bSReplay', 'click', replay);

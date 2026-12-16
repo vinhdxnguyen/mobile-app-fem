@@ -256,5 +256,69 @@ function roofAt(kd) { var ex = X.build('roof', 1), cfg = X.defaults(ex); ex.mode
   X.LIST.forEach(function (it) { var e = X.build(it.id, 1), t1 = Date.now(), m = X.runModes(e, X.defaults(e), 10); ok(it.id + ': ten modes, ' + (m.ok ? m.modes[0].f.toFixed(2) + ' Hz first, ' + m.iterations + ' rounds, ' + (Date.now() - t1) + ' ms' : m.msg), m.ok && m.converged && m.modes[0].f > 0); });
 })();
 
+/* ---------- stress components for the colours ---------- */
+(function () {
+  /* principal stresses of a tensor turned out of its own axes come back */
+  var c = Math.cos(0.7), s = Math.sin(0.7), c2 = Math.cos(0.4), s2 = Math.sin(0.4), R = [[c, -s, 0], [s, c, 0], [0, 0, 1]], Q = [[1, 0, 0], [0, c2, -s2], [0, s2, c2]], M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], i, j, k;
+  for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) for (k = 0; k < 3; k++) M[i][j] += R[i][k] * Q[k][j];
+  var L = [5, 2, -3], T = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) for (k = 0; k < 3; k++) T[i][j] += M[i][k] * L[k] * M[j][k];
+  var pr = X.principal([T[0][0], T[1][1], T[2][2], T[0][1], T[1][2], T[2][0]]);
+  close('principal stresses of a turned tensor: largest', pr[0], 5, 1e-12); close('principal stresses of a turned tensor: smallest', pr[1], -3, 1e-12);
+  var pd = X.principal([3, -1, 2, 0, 0, 0]); ok('principal stresses of a tensor already in its axes', pd[0] === 3 && pd[1] === -1);
+  function each(id, fn) { var ex = X.build(id, 1), cfg = X.defaults(ex), r = X.run(ex, cfg); fn(ex, cfg, r); }
+  var C6 = ['xx', 'yy', 'zz', 'xy', 'yz', 'zx'];
+  function vm6(a) { return F.vonMises3(a); }
+  /* turning the shell stresses into x y z keeps the von Mises stress: the larger of the two faces is the one the app colours by */
+  ['plate', 'panel', 'roof', 'tank', 'box'].forEach(function (id) {
+    each(id, function (ex, cfg, r) {
+      var top = C6.map(function (q) { return r.field.get(q, 1).v; }), bot = C6.map(function (q) { return r.field.get(q, -1).v; }), worst = 0, trace = 0;
+      var p1t = r.field.get('p1', 1).v, p3t = r.field.get('p3', 1).v;
+      for (var i = 0; i < r.vm.length; i++) {
+        var a = top.map(function (v) { return v[i]; }), b = bot.map(function (v) { return v[i]; }), m = Math.max(vm6(a), vm6(b));
+        worst = Math.max(worst, Math.abs(m - r.vm[i]) / r.maxVm);
+        trace = Math.max(trace, Math.abs(a[0] + a[1] + a[2] - p1t[i] - p3t[i]) / r.maxVm);   // the stress square to the face is zero, so the trace is sigma1 + sigma2
+      }
+      ok(id + ': x y z stresses give back the von Mises stress at every corner', worst < 1e-5, 'off by ' + worst.toExponential(2));
+      ok(id + ': x y z stresses keep the sum of the principal stresses', trace < 1e-5, 'off by ' + trace.toExponential(2));
+    });
+  });
+  each('plate', function (ex, cfg, r) {
+    var chk = r.checks.filter(function (q) { return /centre/.test(q.label) && /stress/.test(q.label); })[0], xt = r.field.get('xx', 1), xb = r.field.get('xx', -1), xm = r.field.get('xx', 0);
+    close('plate: largest sigma xx on the bottom face against the textbook (Timoshenko)', xb.hi, chk.ref, 0.02);
+    close('plate: the top face is the mirror of the bottom', xt.lo, -xb.hi, 1e-6);
+    ok('plate: no stretching in the middle under pressure', Math.max(Math.abs(xm.hi), Math.abs(xm.lo)) < 1e-6 * xb.hi);
+    close('plate: sigma xx and sigma yy alike on a square plate', r.field.get('yy', -1).hi, xb.hi, 1e-6);
+    ok('plate: sigma zz, tau yz and tau zx cannot arise, with the reason', /σzz is zero here\. The plate lies flat in the x-y plane/.test(r.field.zero('zz')) && /τyz is zero here/.test(r.field.zero('yz')) && /τzx is zero here/.test(r.field.zero('zx')), r.field.zero('zz'));
+    ok('plate: sigma xx, sigma yy and tau xy can arise', !r.field.zero('xx') && !r.field.zero('yy') && !r.field.zero('xy'));
+  });
+  each('panel', function (ex, cfg, r) { ok('panel: tau yz cannot arise in a deck with stiffeners along x', /τyz is zero everywhere/.test(r.field.zero('yz')) && !r.field.zero('zz') && !r.field.zero('zx'), r.field.zero('yz')); });
+  each('tank', function (ex, cfg, r) {
+    var chk = r.checks.filter(function (q) { return /Hoop/.test(q.label); })[0], p = r.field.get('p1', 0), hoop = 0;
+    /* the hoop stress is the largest principal stress in the middle of the wall at mid-height; find the node there */
+    var X3 = ex.model.X, zs = [], i; for (i = 0; i < X3.length / 3; i++) zs.push(X3[3 * i + 2]);
+    var zmid = (Math.min.apply(null, zs) + Math.max.apply(null, zs)) / 2;
+    ok('tank: nothing in the x y z stresses is left out', !['xx', 'yy', 'zz', 'xy', 'yz', 'zx'].some(function (q) { return r.field.zero(q); }));
+    close('tank: largest principal stress in the wall equals the hoop stress check at mid-height', (function () { var best = -1, bd = Infinity; for (var n = 0; n < X3.length / 3; n++) { var d = Math.abs(X3[3 * n + 2] - zmid); if (d < bd - 1e-9) { bd = d; best = n; } } return Math.abs(p.node[best]); })(), chk.fe, 0.08);
+  });
+  each('pipe', function (ex, cfg, r) {
+    var chk = r.checks.filter(function (q) { return /Hoop/.test(q.label); })[0], p1 = r.field.get('p1'), p3 = r.field.get('p3'), pin = chk.ref / ((0.5 * 0.5 + 1) / (1 - 0.5 * 0.5));
+    close('pipe: largest principal stress against Lamé hoop stress at the bore', p1.hi, chk.ref, 0.015);
+    close('pipe: smallest principal stress against the pressure at the bore', p3.lo, -pin, 0.03);
+    ok('pipe: every component can arise in a solid', !['xx', 'yy', 'zz', 'xy', 'yz', 'zx'].some(function (q) { return r.field.zero(q); }));
+  });
+  each('beam', function (ex, cfg, r) {
+    var vm = 0, all = C6.map(function (q) { return r.field.get(q).node; }), nv = ex.model.X.length / 3;
+    for (var i = 0; i < nv; i++) vm = Math.max(vm, Math.abs(F.vonMises3(all.map(function (a) { return a[i]; })) - (function () { var m = 0; for (var k = 0; k < r.vm.length; k++) if (ex.model.conn[k] === i) m = r.vm[k]; return m; })()) / r.maxVm);
+    ok('solid cantilever: the six components give back the von Mises stress at every node', vm < 1e-5, vm.toExponential(2));
+    var chk = r.checks.filter(function (q) { return /top, mid-length/.test(q.label); })[0];
+    ok('solid cantilever: sigma xx field matches the mid-length bending check', r.field.get('xx').hi >= chk.ref * 0.99);
+  });
+  each('hole', function (ex, cfg, r) {
+    var chk = r.checks.filter(function (q) { return /hole/.test(q.label); })[0];
+    close('plate with a hole: largest sigma xx is the stress at the hole (Peterson)', r.field.get('xx').hi, chk.ref, 0.02);
+  });
+})();
+
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

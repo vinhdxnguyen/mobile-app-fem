@@ -56,7 +56,7 @@
   }
   var S = defaults();
   var ui = { on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, val: { F: 2.5, M: 100, q: 50 }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
-    modes: null, modeIx: 0, amp: 1, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
+    modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
   var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, em = null, pal, brand0 = '', rx0 = 0, ry0 = 0, rx1 = -1, ry1 = -1;
   var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
@@ -406,8 +406,16 @@
       var w = 112, x0 = cw - w - 12, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0);
       for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
-      label('0', x0, y0 - 9, pal.text, 'left');
-      label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : f3(ui.maxShown * 1e3) + ' mm', x0 + w, y0 - 9, pal.text, 'right');   // for a mode: the largest movement of the shape at unit modal mass
+      if (!modes && stressShown()) {   // the stress scale: signed ones run from -m to m with 0 in the middle
+        var fs = fieldOf(ui.field), sm = ui.ss.m;
+        label(fs.signed ? mpa(-sm) : '0', x0, y0 - 9, pal.text, 'left');
+        if (fs.signed) label('0', x0 + w / 2, y0 - 9, pal.text, 'center');
+        label(mpa(sm) + ' MPa', x0 + w, y0 - 9, pal.text, 'right');
+        label(fs.name + (fs.signed ? ', plus in tension' : ''), x0 + w, y0 - 24, pal.text, 'right');
+      } else {
+        label('0', x0, y0 - 9, pal.text, 'left');
+        label(modes ? fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg' : f3(ui.maxShown * 1e3) + ' mm', x0 + w, y0 - 9, pal.text, 'right');   // for a mode: the largest movement of the shape at unit modal mass
+      }   // for a mode: the largest movement of the shape at unit modal mass
     }
   }
 
@@ -422,6 +430,21 @@
     SK.faces.forEach(function (f) { var m = M.members[f.member]; if (m && f.kind !== 'bulk') f.v.forEach(function (v) { o[v] = m.type === 'strut' ? 2 : 1; }); });
     return (SK.part = o);
   }
+  /* what the colors show after a solve; the members are beams, so their walls carry σxx along the member and a shear τ in the wall only */
+  var ACROSS = ' Each member is a beam, and a beam carries stress along its length (σxx) and shear in its wall (τ), not across it. A shell model of the plates would show it.';
+  var FIELDS = [
+    { id: 'u', name: 'Movement' },
+    { id: 'vm', name: 'von Mises', menu: 'von Mises', short: 'von Mises' },
+    { id: 'xx', name: 'σxx along the member', menu: 'σxx along the member', short: 'σxx', signed: true },
+    { id: 'tau', name: 'τ shear in the wall', menu: 'τ shear in the wall, from shear force and twisting', short: 'τ' },
+    { id: 'p1', name: 'Principal σ1', menu: 'Principal stress, largest σ1', short: 'σ1', signed: true },
+    { id: 'p3', name: 'Principal σ3', menu: 'Principal stress, smallest σ3', short: 'σ3', signed: true },
+    { id: 'yy', menu: 'σyy across the member', none: 'σyy is zero here.' + ACROSS },
+    { id: 'zz', menu: 'σzz across the member', none: 'σzz is zero here.' + ACROSS },
+    { id: 'yz', menu: 'τyz across the wall', none: 'τyz is zero here. In a thin wall the shear runs along the wall, which τ shows. Beam theory leaves out shear across the wall thickness.' }];
+  function fieldOf(id) { for (var i = 0; i < FIELDS.length; i++) if (FIELDS[i].id === id) return FIELDS[i]; return FIELDS[0]; }
+  function stressShown() { return ui.field !== 'u' && ui.ss; }
+  function mpa(v) { return f3(v / 1e6); }
   function setField(rescale) {
     var r = ui.result; if (!r) return;
     var hw = FEM3.hullWeights(M);
@@ -441,6 +464,13 @@
     var fu = ui.fit.U, me = 0; for (i = 0; i < M.nodes.length; i++) me = Math.max(me, Math.hypot(fu[6 * i], fu[6 * i + 1], fu[6 * i + 2]));
     ui.maxBend = me;
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * modelSize() / mx) : 1;
+    ui.ss = null;
+    if (ui.field !== 'u') {   // color by the stress in the member walls instead of the movement
+      var fd = fieldOf(ui.field), ss = FEM3.skinStress(SK, r, ui.field), top = Math.max(Math.abs(ss.hi), Math.abs(ss.lo));
+      ss.m = fd.signed ? top : Math.max(0, ss.hi);
+      for (i = 0; i < nV; i++) T[i] = !(ss.m > 0) ? (fd.signed ? 0.5 : 0) : fd.signed ? 0.5 + ss.v[i] / (2 * ss.m) : ss.v[i] / ss.m;
+      ui.ss = ss;
+    }
   }
   function replay() { ui.anim = 0; animT0 = clock(); draw(); }
   function hasWater() { return S.supports.some(function (q) { return q.type === 'water'; }); }
@@ -652,7 +682,9 @@
     }
     n = nearNode(x, y); if (n < 0) return;
     var nd = M.nodes[n], txt = nd.name + ' (x ' + trim(nd.x, 2) + ', y ' + trim(nd.y, 2) + ', z ' + trim(nd.z, 2) + ' m)';
-    if (ui.mode === 'result' && ui.result) { var U = ui.elastic ? ui.fit.U : ui.result.U; txt += ': moves ' + f3(Math.hypot(U[6 * n], U[6 * n + 1], U[6 * n + 2]) * 1e3) + ' mm' + (ui.elastic ? ' from the rigid position' : ''); }
+    if (ui.mode === 'result' && ui.result) { var U = ui.elastic ? ui.fit.U : ui.result.U; txt += ': moves ' + f3(Math.hypot(U[6 * n], U[6 * n + 1], U[6 * n + 2]) * 1e3) + ' mm' + (ui.elastic ? ' from the rigid position' : '');
+      if (stressShown()) { var fn = fieldOf(ui.field); txt += '. ' + fn.short + ' ' + mpa(ui.ss.v[SK.nodeV[n]]) + ' MPa' + (fn.id === 'tau' || fn.id === 'vm' ? ' at most' : '') + ' round the wall here'; }
+    }
     toast(txt);
   }
   function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
@@ -681,7 +713,9 @@
     $('t3Grav').classList.toggle('on', S.gravity);
     $('h3Load').textContent = ui.kind === 'q' ? 'Tap a member. The load is spread along it.' : ui.kind === 'M' ? 'Tap a point. The moment turns about the chosen axis.' : 'Tap a point on the model.';
     if (ui.result) {
-      $('res3Max').textContent = ui.elastic ? 'Bending up to ' + f3(ui.maxShown * 1e3) + ' mm' : 'Largest movement ' + f3(ui.maxShown * 1e3) + ' mm';
+      var fq = fieldOf(ui.field), rs = $('res3Field'); if (rs && rs.value !== ui.field) rs.value = ui.field;
+      if (stressShown()) $('res3Max').textContent = fq.signed ? fq.short + ' ' + mpa(ui.ss.lo) + ' to ' + mpa(ui.ss.hi) + ' MPa' : (fq.id === 'vm' ? 'von Mises up to ' : 'τ up to ') + mpa(ui.ss.hi) + ' MPa';
+      else $('res3Max').textContent = ui.elastic ? 'Bending up to ' + f3(ui.maxShown * 1e3) + ' mm' : 'Largest movement ' + f3(ui.maxShown * 1e3) + ' mm';
       $('res3Scale').textContent = 'shown ×' + trim(ui.scale, 2); $('t3Elastic').classList.toggle('on', ui.elastic);
     }
     if (ui.modes) {
@@ -729,6 +763,22 @@
   function pct(a, b) { return Math.round(100 * a / b) + '%'; }
   function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
   function metres(v) { return Math.abs(v) < 1e-3 ? '0 m' : f3(Math.abs(v)) + ' m'; }
+  function fieldOptions() {
+    var h = '<option value="u">Movement</option><optgroup label="Stress in the member walls, x along the member">';
+    FIELDS.forEach(function (f) { if (f.id !== 'u') h += '<option value="' + f.id + '">' + f.menu + '</option>'; });
+    return h + '</optgroup>';
+  }
+  function stressTable() {
+    var h = '<h3>Stress in the member walls</h3><table><tr><th>Result</th><th>Lowest MPa</th><th>Highest MPa</th></tr>';
+    FIELDS.forEach(function (f) {
+      if (f.id === 'u') return;
+      if (f.none) { h += '<tr><td>' + f.menu + '</td><td colspan="2">zero in beam theory</td></tr>'; return; }
+      var q = FEM3.skinStress(SK, ui.result, f.id);
+      h += '<tr><td>' + f.menu + '</td><td>' + z3(q.lo / 1e6) + '</td><td>' + z3(q.hi / 1e6) + '</td></tr>';
+    });
+    h += '</table><p>Pick one of these above the picture to color the hull by it. Each member is a beam, so its local x runs along the member. σxx comes from the axial force and the bending about both axes at each point of the wall, plus in tension. τ is the shear that runs round the wall, from the shear force and the twisting. Von Mises and the principal stresses combine the two at each point. Stress across the member (σyy, σzz) and shear across the wall (τyz) are zero in beam theory. A strut drawn as a line shows the value round its wall with the largest size. These are nominal values with the stiffeners spread round the wall; they leave out local plate bending and peaks at the joints.</p>';
+    return h;
+  }
   function details() {
     var r = ui.result, fit = ui.fit, h = '', by = r.memberForces, nd = M.nodes[ui.maxNode];
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
@@ -749,6 +799,7 @@
     h += '<h3>Members</h3><table><tr><th>Member</th><th>Axial MN</th><th>Bending MN·m</th><th>Stress MPa</th></tr>';
     M.members.forEach(function (m) { var q = by[m.id]; h += '<tr><td>' + m.name + '</td><td>' + z3(q.N / 1e6) + '</td><td>' + z3(q.M / 1e6) + '</td><td>' + z3(q.sig / 1e6) + '</td></tr>'; });
     h += '</table><p>Axial: plus is tension. Bending is the largest moment along the member. Stress is the nominal beam stress from axial force and bending with the wall and stiffeners in the model settings; it leaves out local plate bending and joint hot spots.' + (S.opts.strut === 'bar' ? ' A strut that is a bar bends only under a load across it, such as its own weight, like a beam on two pins.' : '') + '</p>';
+    h += stressTable();
     var st = M.members.filter(function (m) { return m.type === 'strut' && by[m.id].N < 0; });
     if (st.length) {
       var pcr = eulerLoad();
@@ -814,7 +865,7 @@
       '<label class="val"><input id="load3Val" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="load3Unit">MN</span></label>' +
       '<div class="dirs">' + dirs + '</div><button id="t3Grav" class="chip">Own weight</button><span class="hint" id="h3Load"></span></div>' +
       '<div id="o3Erase" class="orow" hidden><span class="hint">Tap a support or a load to remove it.</span><button id="b3ClearAll" class="chip">Remove all</button></div>' +
-      '<div id="o3Result" class="orow" hidden><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
+      '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="b3Details" class="chip">Details</button></div>' +
       '<div id="o3Modes" class="orow" hidden><div class="stepper"><button id="b3ModePrev" aria-label="Previous mode">&#8249;</button><span id="res3Mode" class="w3"></span><button id="b3ModeNext" aria-label="Next mode">&#8250;</button></div>' +
       '<span class="hint" id="res3Where"></span><div class="stepper"><button id="b3AmpDown" aria-label="Smaller swing">&#8722;</button><span id="res3Amp"></span><button id="b3AmpUp" aria-label="Larger swing">+</button></div><button id="b3ModeList" class="chip">Details</button></div>' +
@@ -919,6 +970,11 @@
     $('b3ScaleUp').addEventListener('click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
     $('t3Elastic').addEventListener('click', function () { ui.elastic = !ui.elastic; setField(true); sync(); replay(); });
     $('b3Replay').addEventListener('click', replay);
+    $('res3Field').addEventListener('change', function () {
+      var f = fieldOf(this.value);
+      if (f.none) { toast(f.none, '', 7000); this.value = ui.field; return; }
+      ui.field = f.id; setField(false); sync(); draw(); hideToast();
+    });
     $('b3Details').addEventListener('click', function () { if (ui.result) { details(); openSheet('details3'); } });
     $('b3ModePrev').addEventListener('click', function () { var n = ui.modes.list.length; ui.modeIx = (ui.modeIx + n - 1) % n; setModeShape(); sync(); draw(); });
     $('b3ModeNext').addEventListener('click', function () { ui.modeIx = (ui.modeIx + 1) % ui.modes.list.length; setModeShape(); sync(); draw(); });

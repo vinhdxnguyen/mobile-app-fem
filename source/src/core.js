@@ -591,6 +591,37 @@ var FEM = (function () {
     return sm;
   }
 
+  /* Inner forces along one element at NS + 1 points: [N, V, M] in N and N·m, in the element's own axes (x from end a to end b, y a quarter turn
+     anticlockwise from x). N is plus in tension. M turns anticlockwise on the face that looks towards b, so it is plus when the side at +y is
+     squeezed. V acts along +y on that face. They come from the element's end forces, f = k u minus the loads moved to its ends, and from the
+     loads along it, so they are exact for these elements. */
+  function forcesElem(el, U, dof, E, A, I, NS) {
+    var c = el.c, s = el.s, L = el.L, k, fs = [];
+    var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
+    var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
+    var a = E * A / L, b = 12 * E * I / (L * L * L), d = 6 * E * I / (L * L), f = 4 * E * I / L, g = 2 * E * I / L;
+    var f0 = a * (u1 - u2) - el.p * L / 2;                                   // end forces on the element at end a: along x, along y, turning
+    var f1 = b * (v1 - v2) + d * (r1 + r2) - el.q * L / 2;
+    var f2 = d * (v1 - v2) + f * r1 + g * r2 - el.q * L * L / 12;
+    for (k = 0; k <= NS; k++) {
+      var x = L * k / NS;
+      fs.push([-f0 - el.p * x, -f1 - el.q * x, -f2 + f1 * x + el.q * x * x / 2]);
+    }
+    return fs;
+  }
+
+  /* Beam stresses in Pa from N, V, M (N, N·m) for a section of area A, second moment I and outer fibre c from its centre, the same on both sides.
+     ax: axial N/A, plus in tension. bend: bending |M|c/I at the outer fibre. top, low: the highest and the lowest normal stress across the
+     section, axial plus and minus bending, plus in tension. sh: the shear force over the whole area, |V|/A, an average. vm: von Mises from the
+     larger normal stress and that shear stress together, sqrt(sx² + 3 sh²); the two peak at different places in a real section, so it errs
+     on the high side. */
+  function beamStress(N, V, M, A, I, c) {
+    var ax = N / A, bend = Math.abs(M) * c / I, sh = Math.abs(V) / A, sx = Math.abs(ax) + bend, top = ax + bend, low = ax - bend, r = Math.sqrt(ax * ax / 4 + sh * sh);
+    /* principal stresses: at an outer fibre the shear is zero, so they are sigma x and 0; at the centre line sigma x = N/A meets the shear */
+    return { ax: ax, bend: bend, top: top, low: low, sh: sh, vm: Math.sqrt(sx * sx + 3 * sh * sh),
+      p1: Math.max(0, top, low, ax / 2 + r), p3: Math.min(0, top, low, ax / 2 - r) };
+  }
+
   /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴)} */
   function solve(model) {
     if (!model.prims.length) return fail('empty');
@@ -658,7 +689,7 @@ var FEM = (function () {
       for (a2 = 0; a2 < 6; a2++) { var acc = 0; for (b2 = 0; b2 < 6; b2++) acc += ke2[a2 * 6 + b2] * U[dof[b2]]; Gf[dof[a2]] += acc; }
       var sm = sampleElem(el, nodes, U, dof, E, A, I, NS);
       for (k = 0; k <= NS; k++) if (sm[k][4] > maxDisp) { maxDisp = sm[k][4]; maxAt = [sm[k][0], sm[k][1]]; maxVec = [sm[k][2], sm[k][3]]; }
-      el.sm = sm;
+      el.sm = sm; el.fs = forcesElem(el, U, dof, E, A, I, NS);
     }
     var reactions = [], seenN = {}, sumRx = 0, sumRy = 0;
     for (i = 0; i < sup.length; i++) {
@@ -873,7 +904,7 @@ var FEM = (function () {
 
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, elemK: elemK, elemM: elemM, solve: solve, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;

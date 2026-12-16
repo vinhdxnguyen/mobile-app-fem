@@ -460,6 +460,104 @@ var FEMSX = (function (F) {
   function shellStress(v, i, t, side) { var o = i * 6, k = side * 6 / (t * t); return [v[o] / t + k * v[o + 3], v[o + 1] / t + k * v[o + 4], v[o + 2] / t + k * v[o + 5]]; }
   function blockIndex(b, node) { for (var i = 0; i < b.nodes.length; i++) if (b.nodes[i] === node) return i; return -1; }
 
+  /* ---------- stress components for colouring ----------
+     Global axes x y z. A shell gives its stresses along its own surface, so they are turned into x y z; the stress square to its faces is zero (plane stress).
+     Order of the six: xx, yy, zz, xy, yz, zx, as the bricks give them. */
+  var COMP = ['xx', 'yy', 'zz', 'xy', 'yz', 'zx'], PAIR = [[0, 0], [1, 1], [2, 2], [0, 1], [1, 2], [2, 0]];
+  /* the largest and smallest principal stress of the six components */
+  function principal(s) {
+    var a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], off = d * d + e * e + f * f, q = (a + b + c) / 3;
+    if (off <= 1e-24 * (a * a + b * b + c * c + 1e-300)) return [Math.max(a, b, c), Math.min(a, b, c)];
+    var p = sqrt(((a - q) * (a - q) + (b - q) * (b - q) + (c - q) * (c - q) + 2 * off) / 6);
+    var A = (a - q) / p, B = (b - q) / p, C = (c - q) / p, Dd = d / p, Ee = e / p, Ff = f / p;
+    var r = (A * (B * C - Ee * Ee) - Dd * (Dd * C - Ee * Ff) + Ff * (Dd * Ee - B * Ff)) / 2, phi = Math.acos(Math.max(-1, Math.min(1, r))) / 3;
+    return [q + 2 * p * Math.cos(phi), q + 2 * p * Math.cos(phi + 2 * PI / 3)];
+  }
+  /* the frame at each node of a shell block: the frames of the elements round it, averaged */
+  function blockFrames(ex, b) {
+    var model = ex.model, ni = b.dim[0], nj = b.dim[1], w = ni + 1, E = [], out = [], e, i, j;
+    for (e = 0; e < b.ne; e++) E.push(F.frame4(F.elemX(model, b.e0 + e, 4)).R);
+    for (j = 0; j <= nj; j++) for (i = 0; i <= ni; i++) {
+      var s1 = [0, 0, 0], sn = [0, 0, 0];
+      for (var dj = -1; dj <= 0; dj++) for (var di = -1; di <= 0; di++) {
+        var ii = i + di, jj = j + dj;
+        if (b.wrap) ii = (ii + ni) % ni; else if (ii < 0 || ii >= ni) continue;
+        if (jj < 0 || jj >= nj) continue;
+        var R = E[jj * ni + ii]; for (var k = 0; k < 3; k++) { s1[k] += R[k]; sn[k] += R[6 + k]; }
+      }
+      var n = unit3(sn), dp = s1[0] * n[0] + s1[1] * n[1] + s1[2] * n[2], e1 = unit3([s1[0] - dp * n[0], s1[1] - dp * n[1], s1[2] - dp * n[2]]);
+      out[j * w + i] = [e1, [n[1] * e1[2] - n[2] * e1[1], n[2] * e1[0] - n[0] * e1[2], n[0] * e1[1] - n[1] * e1[0]], n];
+    }
+    return { nodes: out, elems: E };
+  }
+  function unit3(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+  /* which side of each shell block is its top or outer face: up for a flat level plate, else away from the middle of the model */
+  function blockSides(ex, frames) {
+    var X = ex.model.X, nn = X.length / 3, mid = [0, 0, 0], i;
+    for (i = 0; i < nn; i++) for (var d = 0; d < 3; d++) mid[d] += X[3 * i + d] / nn;
+    return ex.blocks.map(function (b, bi) {
+      var E = frames[bi].elems, level = true, up = 0, away = 0;
+      for (var e = 0; e < E.length; e++) {
+        var R = E[e], c = F.frame4(F.elemX(ex.model, b.e0 + e, 4)).c;
+        if (abs(R[8]) < 0.999) level = false;
+        up += R[8]; away += R[6] * (c[0] - mid[0]) + R[7] * (c[1] - mid[1]) + R[8] * (c[2] - mid[2]);
+      }
+      return (level ? up : away) >= 0 ? 1 : -1;
+    });
+  }
+  /* A colour field: the value of one stress result at the corners of every element (as res.vm has it), and its range.
+     id: xx yy zz xy yz zx, or p1 and p3 for the largest and smallest principal stress. face, shells only: 1 top or outer, -1 bottom or inner, 0 the middle. */
+  function fields(ex, cfg, res) {
+    var shell = ex.kind === 'shell', model = ex.model, nen = shell ? 4 : 8, ne = model.conn.length / nen, nn = model.X.length / 3, cache = {}, frames = null, sides = null;
+    function prep() { if (!frames) { frames = ex.blocks.map(function (b) { return blockFrames(ex, b); }); sides = blockSides(ex, frames); } }
+    function value(s6, id) { var c = COMP.indexOf(id); if (c >= 0) return s6[c]; var p = principal(s6); return id === 'p1' ? p[0] : p[1]; }
+    function get(id, face) {
+      face = shell ? (face === -1 || face === 0 ? face : 1) : 0;
+      var key = id + ':' + face; if (cache[key]) return cache[key];
+      var v = new Float32Array(ne * nen), node = new Float32Array(nn), seen = new Uint8Array(nn), hi = -Infinity, lo = Infinity, hiAt = -1, loAt = -1, i;
+      function take(n, x) { if (x > hi) { hi = x; hiAt = n; } if (x < lo) { lo = x; loAt = n; } if (!seen[n] || abs(x) > abs(node[n])) { node[n] = x; seen[n] = 1; } }
+      if (shell) {
+        prep();
+        ex.blocks.forEach(function (b, bi) {
+          var bv = res.rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.dim[0], w = ni + 1, fr = frames[bi].nodes, at = new Float32Array(b.nodes.length), k, e;
+          for (k = 0; k < b.nodes.length; k++) {
+            var ls = shellStress(bv, k, t, face * sides[bi]), x;
+            if (id === 'p1' || id === 'p3') { var cc = (ls[0] + ls[1]) / 2, rr = Math.hypot((ls[0] - ls[1]) / 2, ls[2]); x = id === 'p1' ? cc + rr : cc - rr; }   // in the plane of the surface
+            else {
+              var P = PAIR[COMP.indexOf(id)], a = P[0], c = P[1], e1 = fr[k][0], e2 = fr[k][1];
+              x = ls[0] * e1[a] * e1[c] + ls[1] * e2[a] * e2[c] + ls[2] * (e1[a] * e2[c] + e2[a] * e1[c]);
+            }
+            at[k] = x; take(b.nodes[k], x);
+          }
+          for (e = 0; e < b.ne; e++) { var ii = e % ni, jj = (e / ni) | 0, q = jj * w + ii, o = (b.e0 + e) * 4; v[o] = at[q]; v[o + 1] = at[q + 1]; v[o + 2] = at[q + w + 1]; v[o + 3] = at[q + w]; }
+        });
+      } else {
+        for (i = 0; i < nn; i++) { var x6 = value(res.rec.nodal.subarray(i * 6, i * 6 + 6), id); node[i] = x6; take(i, x6); }
+        for (i = 0; i < ne * 8; i++) v[i] = node[model.conn[i]];
+      }
+      return (cache[key] = { v: v, node: node, hi: hi, lo: lo, hiAt: hiAt, loAt: loAt, face: face });
+    }
+    /* why a component cannot arise in this model, or '' when it can: a shell has no stress across its own faces */
+    function zero(id) {
+      var c = COMP.indexOf(id); if (!shell || c < 0) return '';
+      prep();
+      var P = PAIR[c], a = P[0], b = P[1], flat = [true, true, true], none = true;
+      frames.forEach(function (fr) {
+        fr.elems.forEach(function (R) {
+          var e1 = [R[0], R[1], R[2]], e2 = [R[3], R[4], R[5]];
+          if (abs(e1[a] * e1[b]) + abs(e2[a] * e2[b]) + abs(e1[a] * e2[b] + e2[a] * e1[b]) > 1e-6) none = false;
+          for (var d = 0; d < 3; d++) if (abs(R[6 + d]) < 0.999) flat[d] = false;
+        });
+      });
+      if (!none) return '';
+      var nm = (id.charAt(0) === id.charAt(1) ? 'σ' : 'τ') + id, ax = flat.indexOf(true), plane = ['y-z', 'z-x', 'x-y'][ax];
+      if (ax < 0) return nm + ' is zero everywhere in this model: no wall has a direction along which it could carry it, and a thin wall carries no stress across its own faces.';
+      return id.charAt(0) === id.charAt(1) ? nm + ' is zero here. The plate lies flat in the ' + plane + ' plane, and a thin plate carries no stress square to its faces (plane stress).'
+        : nm + ' is zero here. The plate lies flat in the ' + plane + ' plane, and the stresses of a thin plate act along its faces (plane stress). The small shear across the thickness is not worked out.';
+    }
+    return { get: get, zero: zero };
+  }
+
   function run(ex, cfg) {
     var bc = conditions(ex, cfg), t0 = Date.now(), res = F.solve(ex.model, bc.fix, bc.F);
     if (!res.ok) return res;
@@ -482,6 +580,7 @@ var FEMSX = (function (F) {
       for (i = 0; i < ne * 8; i++) vm[i] = nv[ex.model.conn[i]];
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
+    res.field = fields(ex, cfg, res);
     var pick = {
       shell: function (bi, node, what, side) { var b = ex.blocks[bi], s = shellStress(rec.blocks[bi], blockIndex(b, node), cfg.mats[b.mat].t, side); return what === 'sx' ? s[0] : what === 'sy' ? s[1] : s[2]; },
       solid: function (node, comp) { return rec.nodal[node * 6 + comp]; },
@@ -505,6 +604,6 @@ var FEMSX = (function (F) {
     return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
-  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh };
+  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

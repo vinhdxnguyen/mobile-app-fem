@@ -229,11 +229,32 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.click('#bSDetails');
     ok(!t.hidden('detailsS') && !t.hidden('backdrop') && t.text('detSTitle') === t.ex().title, id + ': Details opens');
     const body = t.text('detSBody');
-    ok(sel(t, '#detSBody table')[0].querySelectorAll('tr').length === r.checks.length + 1, id + ': one row for each check');
+    ok(sel(t, '#detSBody table')[1].querySelectorAll('tr').length === r.checks.length + 1, id + ': one row for each check');
+    ok(sel(t, '#detSBody table')[0].querySelectorAll('tr').length === 9 && /Stress components/.test(body), id + ': a row for each stress component');
     ok(/Largest movement/.test(body) && /Largest stress/.test(body) && /Loads and supports in balance/.test(body) && /unknowns, solved in/.test(body) && /does not show buckling/.test(body), id + ': Details has its parts');
     ok(!/NaN|undefined|Infinity/.test(body), id + ': no broken numbers in Details');
     t.click('#detailsS [data-xs]'); ok(t.hidden('detailsS') && t.hidden('backdrop'), id + ': Details closes');
-    t.click('[data-fs="u"]'); t.frame();
+    /* every stress component: a picture with a colour scale from minus to plus, or the reason it cannot arise */
+    const fsel = t.doc.getElementById('resSField');
+    ok(fsel.options.length === 10 && fsel.value === 'vm', id + ': the list has movement, von Mises, six components and two principal stresses', fsel.options.length + ' ' + fsel.value);
+    for (const c of ['xx', 'yy', 'zz', 'xy', 'yz', 'zx', 'p1', 'p3']) {
+      t.setInput('#resSField', 'vm', 'change'); t.setInput('#resSField', c, 'change'); t.frame();
+      const why = r.field.zero(c), nm = { xx: 'σxx', yy: 'σyy', zz: 'σzz', xy: 'τxy', yz: 'τyz', zx: 'τzx', p1: 'σ1', p3: 'σ3' }[c];
+      if (why) { ok(t.S().field === 'vm' && fsel.value === 'vm' && toast(t) === why, id + ' ' + c + ': cannot arise, says why: ' + toast(t)); continue; }
+      const F = r.field.get(c, t.S().face);
+      ok(t.S().field === c && new RegExp('^' + nm + ' -?[\\d.e-]+ to -?[\\d.e-]+ MPa$').test(t.text('resSMax')), id + ' ' + c + ': ' + t.text('resSMax'));
+      ok(t.texts.slice(-14).some((q) => q.indexOf(nm + ', ') === 0 && /MPa, plus in tension$/.test(q)) && t.texts.slice(-14).indexOf('0') >= 0, id + ' ' + c + ': a colour scale from minus through 0 to plus', t.texts.slice(-14).join('|'));
+      ok(Math.abs(t.ui().maxShown - Math.max(-F.lo, F.hi)) <= 1e-6 * t.ui().maxShown, id + ' ' + c + ': the scale runs to the larger end');
+    }
+    if (t.ex().kind === 'shell') {
+      t.setInput('#resSField', 'xx', 'change'); t.frame();
+      ok(!t.hidden('faceS'), id + ': the face can be picked for a component');
+      const top = t.text('resSMax'); t.click('[data-face="-1"]'); t.frame();
+      ok(t.S().face === -1 && t.texts.slice(-14).some((q) => /bottom or inner face/.test(q)), id + ': the bottom face is shown and named');
+      ok(top !== t.text('resSMax'), id + ': the range follows the face', top + ' / ' + t.text('resSMax'));
+      t.click('[data-face="1"]'); t.setInput('#resSField', 'vm', 'change'); ok(t.hidden('faceS'), id + ': no face to pick for von Mises');
+    } else ok(t.hidden('faceS'), id + ': no face to pick in a solid');
+    t.setInput('#resSField', 'u', 'change'); t.frame();
     ok(/^Largest movement [\d.e-]+ mm$/.test(t.text('resSMax')) && t.texts.slice(-12).indexOf('Movement') >= 0, id + ': Movement colours: ' + t.text('resSMax'));
     const sc = t.ui().scale; t.click('#bSScaleUp'); ok(t.ui().scale > sc, id + ': scale up'); t.click('#bSScaleDown'); t.click('#bSScaleDown'); ok(t.ui().scale < sc, id + ': scale down');
     t.click('#bSReplay'); t.frame();

@@ -5,7 +5,7 @@
   var hyp = Math.hypot, PI = Math.PI;
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
-  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, m
+  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
   var ui = { mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down',
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
@@ -15,8 +15,27 @@
   var ptrs = new Map(), gest = null, lock = false, stroke = null, toastTimer = null;
 
   var SUPN = { pin: 'Fixed support (pin)', clamp: 'Clamp', rollerY: 'Roller', rollerX: 'Side roller' };
-  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850, 5], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850, 5],
-    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700, 5], ['Timber 100 x 200 mm', 11, 200, 6667, 420, 19], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400, 3]];   // name, E GPa, A cm2, I cm4, density kg/m3, E / (shear stiffness per area): only for the estimate of how far slender-beam theory is off
+  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850, 5, 20], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850, 5, 10],
+    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700, 5, 5], ['Timber 100 x 200 mm', 11, 200, 6667, 420, 19, 20], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400, 3, 30]];   // name, E GPa, A cm2, I cm4, density kg/m3, E / (shear stiffness per area): only for the estimate of how far slender-beam theory is off, depth cm: the outer fibre is half of it from the centre
+  /* What a result can be coloured by. key: the value in FEM.beamStress, or 'u' for the movement. signed: the colours run from the most negative
+     to the most positive value with 0 in the middle; otherwise from 0 to the largest. */
+  var FIELDS = [
+    { id: 'u', menu: 'Movement', name: 'Movement' },
+    { id: 'vm', menu: 'von Mises', name: 'von Mises stress', group: 1 },
+    { id: 'top', menu: 'σxx along the member, highest fibre', name: 'σxx, highest fibre', signed: true, group: 1 },
+    { id: 'low', menu: 'σxx along the member, lowest fibre', name: 'σxx, lowest fibre', signed: true, group: 1 },
+    { id: 'ax', menu: 'σxx axial part N/A', name: 'σxx axial part N/A', signed: true, group: 1 },
+    { id: 'bend', menu: 'σxx bending part M/W', name: 'σxx bending part M/W', group: 1 },
+    { id: 'sh', menu: 'τxy shear V/A', name: 'τxy shear V/A', group: 1 },
+    { id: 'syy', menu: 'σyy across the member', group: 1, none: 'σyy is zero in a beam. Beam theory takes the fibres to pull and push only along the member, never across it. σxx shows the stress along it.' },
+    { id: 'szz', menu: 'σzz out of the plane', group: 1, none: 'σzz is zero here. A 2D frame works in the x-y plane, and beam theory has no normal stress out of that plane.' },
+    { id: 'tyz', menu: 'τyz', group: 1, none: 'τyz is zero here. It would come from twisting or from loads out of the x-y plane, and a 2D frame has neither.' },
+    { id: 'tzx', menu: 'τzx', group: 1, none: 'τzx is zero here. It would come from twisting or from loads out of the x-y plane, and a 2D frame has neither.' },
+    { id: 'p1', menu: 'Principal stress, largest σ1', name: 'Largest principal stress σ1', signed: true, group: 1 },
+    { id: 'p3', menu: 'Principal stress, smallest σ3', name: 'Smallest principal stress σ3', signed: true, group: 1 }];
+  var LIVE = FIELDS.filter(function (f) { return !f.none; });   // the results that can be shown
+  function fieldOf(id) { for (var i = 0; i < LIVE.length; i++) if (LIVE[i].id === id) return LIVE[i]; return LIVE[0]; }
+  function anyField(id) { for (var i = 0; i < FIELDS.length; i++) if (FIELDS[i].id === id) return FIELDS[i]; return null; }
   var SHEAR_K = 5;   // the same ratio for values typed in by hand: a steel I-section or tube
   var NMODES = 20, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
   var STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
@@ -269,6 +288,12 @@
         cfg.rhoSet = false;
         PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) { cfg.rho = p[4]; cfg.rhoSet = true; } });
       }
+      if (d && d.cfg && d.cfg.h > 0) { cfg.h = +d.cfg.h; cfg.hSet = d.cfg.hSet !== false; }
+      else if (d && d.cfg) {      // saved before the section depth existed: take the preset's, and if no preset fits, say so the first time a stress is shown
+        cfg.hSet = false;
+        PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) { cfg.h = p[6]; cfg.hSet = true; } });
+      }
+      if (d && d.cfg && typeof d.cfg.field === 'string') cfg.field = fieldOf(d.cfg.field).id;
       if (d && d.cfg) ['gridSnap', 'askFit'].forEach(function (k) { if (typeof d.cfg[k] === 'boolean') cfg[k] = d.cfg[k]; });
       if (!(S.nextId > 0)) S.nextId = 1;
       S.prims.forEach(function (p) { if (p.id >= S.nextId) S.nextId = p.id + 1; });
@@ -333,13 +358,13 @@
     if (!r) return;
     r.elems.forEach(function (el) {
       if (!el.sm) return;
-      el.sm.forEach(function (q) {
+      el.sm.forEach(function (q, k) {
         var p = w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]), p0 = w2s([q[0], q[1]]);
         var d = Math.min(hyp(p[0] - sp[0], p[1] - sp[1]), hyp(p0[0] - sp[0], p0[1] - sp[1]));
-        if (d <= 30 && (!best || d < best.d)) best = { d: d, q: q };
+        if (d <= 30 && (!best || d < best.d)) best = { d: d, q: q, el: el, k: k };
       });
     });
-    ui.readout = best ? best.q : null; draw();
+    ui.readout = best ? best.q : null; ui.readAt = best ? { el: best.el, k: best.k } : null; draw();
   }
   function handleTap(sp) {
     var w = s2w(sp[0], sp[1]);
@@ -516,29 +541,64 @@
     ctx.fillStyle = pal.bubbleText; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     for (i = 0; i < lines.length; i++) ctx.fillText(lines[i], bx + 8, by + 13 + i * 16);
   }
+  /* Stresses at every point where the shape is sampled, for the section in the menu (Pa), and where each result is highest, lowest and largest. */
+  function addStress(r) {
+    var A = cfg.A * 1e-4, I = cfg.I * 1e-8, c = cfg.h / 200;
+    r.h = cfg.h; r.peak = {};
+    LIVE.forEach(function (f) { r.peak[f.id] = { hi: -Infinity, lo: Infinity, v: 0, hiAt: null, loAt: null, vAt: null }; });
+    r.elems.forEach(function (el) {
+      if (!el.fs) return;
+      el.ss = el.fs.map(function (q) { return FEM.beamStress(q[0], q[1], q[2], A, I, c); });
+      for (var k = 0; k < el.ss.length; k++) {
+        LIVE.forEach(function (f) {
+          var v = fieldVal(el, k, f.id), P = r.peak[f.id], at = { el: el, k: k };
+          if (v > P.hi) { P.hi = v; P.hiAt = at; }
+          if (v < P.lo) { P.lo = v; P.loAt = at; }
+          if (!P.vAt || Math.abs(v) > Math.abs(P.v)) { P.v = v; P.vAt = at; }
+        });
+      }
+    });
+  }
+  function fieldVal(el, k, id) { return id === 'u' ? el.sm[k][4] : el.ss[k][id]; }
+  /* The value a result reports and where: the highest, the lowest, or the largest either way for the axial stress. */
+  function peakOf(r, f) { var P = r.peak[f.id]; return f.id === 'low' || f.id === 'p3' ? [P.lo, P.loAt] : f.id === 'ax' ? [P.v, P.vAt] : [P.hi, P.hiAt]; }
+  function fieldSpan(r, f) { var P = r.peak[f.id], m = f.signed ? Math.max(-P.lo, P.hi) : P.hi; return m > 0 ? m : 1; }
+  function fmtF(v, f) { return f.id === 'u' ? f3(v * 1e3) + ' mm' : f3(v / 1e6) + ' MPa'; }
+  var PEAKW = { u: 'Largest movement', vm: 'Largest von Mises', top: 'Highest σxx', low: 'Lowest σxx', ax: 'Largest axial σxx', bend: 'Largest bending σxx', sh: 'Largest shear τxy', p1: 'Largest σ1', p3: 'Smallest σ3' };
+  function peakText(r) { var f = fieldOf(cfg.field); return PEAKW[f.id] + ' ' + fmtF(peakOf(r, f)[0], f); }
   function drawResult(r) {
-    var sc = ui.scale * ui.anim, mx = r.maxDisp > 0 ? r.maxDisp : 1;
+    var sc = ui.scale * ui.anim, f = fieldOf(cfg.field), m = fieldSpan(r, f), i;
+    function tOf(v) { return f.signed ? 0.5 + v / (2 * m) : v / m; }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.setLineDash([]);
     r.elems.forEach(function (el) {
       var sm = el.sm; if (!sm) return;
       for (var k = 0; k < sm.length - 1; k++) {
         var a = w2s([sm[k][0] + sm[k][2] * sc, sm[k][1] + sm[k][3] * sc]), b = w2s([sm[k + 1][0] + sm[k + 1][2] * sc, sm[k + 1][1] + sm[k + 1][3] * sc]);
-        ctx.strokeStyle = ramp((sm[k][4] + sm[k + 1][4]) / (2 * mx)); seg(a[0], a[1], b[0], b[1]);
+        ctx.strokeStyle = ramp(tOf((fieldVal(el, k, f.id) + fieldVal(el, k + 1, f.id)) / 2)); seg(a[0], a[1], b[0], b[1]);
       }
     });
-    var mp = w2s([r.maxAt[0] + r.maxVec[0] * sc, r.maxAt[1] + r.maxVec[1] * sc]);
-    ctx.strokeStyle = ramp(1); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(mp[0], mp[1], 7, 0, 2 * PI); ctx.stroke();
-    var up = r.maxVec[1] > Math.abs(r.maxVec[0]) * 0.5 ? mp[1] > 40 : mp[1] > ch - 40;
-    if (!ui.readout) label('max ' + f3(r.maxDisp * 1e3) + ' mm', mp[0], mp[1] + (up ? -19 : 19), pal.member, 'center', 12);
-    /* colour legend */
+    var pk = peakOf(r, f), q0 = f.id === 'u' || !pk[1] ? [r.maxAt[0], r.maxAt[1], r.maxVec[0], r.maxVec[1]] : pk[1].el.sm[pk[1].k];
+    var mp = w2s([q0[0] + q0[2] * sc, q0[1] + q0[3] * sc]);
+    ctx.strokeStyle = ramp(tOf(pk[0])); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(mp[0], mp[1], 7, 0, 2 * PI); ctx.stroke();
+    var up = q0[3] > Math.abs(q0[2]) * 0.5 ? mp[1] > 40 : mp[1] > ch - 40;
+    if (!ui.readout) label((f.signed ? '' : 'max ') + fmtF(pk[0], f), mp[0], mp[1] + (up ? -19 : 19), pal.member, 'center', 12);
+    /* colour legend, with the name of the result under it */
     var lw = 96, lx = cw - lw - 12, ly = 12, g = ctx.createLinearGradient(lx, 0, lx + lw, 0);
-    for (var i = 0; i <= 4; i++) g.addColorStop(i / 4, ramp(i / 4));
+    for (i = 0; i <= 4; i++) g.addColorStop(i / 4, ramp(i / 4));
     ctx.fillStyle = g; ctx.fillRect(lx, ly, lw, 8);
-    label('0', lx, ly + 18, pal.text, 'left'); label(f3(r.maxDisp * 1e3) + ' mm', lx + lw, ly + 18, pal.text, 'right');
+    if (f.signed) {
+      label(f3(-m / 1e6), lx, ly + 18, pal.text, 'left'); label('0', lx + lw / 2, ly + 18, pal.text, 'center'); label(f3(m / 1e6), lx + lw, ly + 18, pal.text, 'right');
+    } else { label('0', lx, ly + 18, pal.text, 'left'); label(fmtF(m, f), lx + lw, ly + 18, pal.text, 'right'); }
+    label(f.name + (f.signed ? ', MPa, plus in tension' : ''), lx + lw, ly + 34, pal.text, 'right', 11);
     if (ui.readout) {
-      var q = ui.readout, p = w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]);
+      var q = ui.readout, p = w2s([q[0] + q[2] * sc, q[1] + q[3] * sc]), at = ui.readAt;
       ctx.fillStyle = pal.member; ctx.beginPath(); ctx.arc(p[0], p[1], 4.5, 0, 2 * PI); ctx.fill();
-      bubble(['moved ' + f3(q[4] * 1e3) + ' mm', 'sideways ' + f3(q[2] * 1e3) + ' mm', 'up ' + f3(q[3] * 1e3) + ' mm'], p[0], p[1]);
+      if (f.id === 'u' || !at || !at.el.ss) bubble(['moved ' + f3(q[4] * 1e3) + ' mm', 'sideways ' + f3(q[2] * 1e3) + ' mm', 'up ' + f3(q[3] * 1e3) + ' mm'], p[0], p[1]);
+      else {
+        var fs = at.el.fs[at.k];
+        bubble([f.name + ' ' + fmtF(fieldVal(at.el, at.k, f.id), f), 'axial force ' + f3(fs[0] / 1e3) + ' kN' + (fs[0] > 0 ? ' (tension)' : fs[0] < 0 ? ' (compression)' : ''),
+          'shear force ' + f3(Math.abs(fs[1]) / 1e3) + ' kN', 'bending moment ' + f3(Math.abs(fs[2]) / 1e3) + ' kN·m'], p[0], p[1]);
+      }
     }
   }
   /* One vibration mode: its shape swinging about the original sketch. Segments are grouped by colour so a frame is a few strokes. */
@@ -714,7 +774,7 @@
     $('loadUnit').textContent = ui.kind === 'surface' ? 'kN/m' : (dir === 'cw' || dir === 'ccw') ? 'kN·m' : 'kN';
     var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : ui.qVal;
     if (document.activeElement !== inp) inp.value = val > 0 ? String(val) : '';
-    if (ui.result) { $('resMax').textContent = 'Largest movement ' + f3(ui.result.maxDisp * 1e3) + ' mm'; $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); }
+    if (ui.result) { $('resMax').textContent = peakText(ui.result); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); $('resField').value = cfg.field; }
     if (ui.modes) {
       var md = ui.modes.modes[ui.mi], nm = ui.modes.modes.length;
       $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz' + stars(md);
@@ -722,8 +782,8 @@
       $('modeAmp').textContent = 'size ×' + trim(ui.mAmp, 2); $('bPlay').textContent = ui.play ? 'Pause' : 'Play';
     }
     $('swAsk').checked = cfg.askFit; $('swSnap').checked = cfg.gridSnap; $('selGrid').value = String(cfg.grid);
-    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho;
-    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho) pi = i; });
+    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho; $('inH').value = cfg.h;
+    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho && p[6] === cfg.h) pi = i; });
     $('preset').value = String(pi);
   }
   function setMode(m) {
@@ -747,10 +807,17 @@
       if (k < 1 && ui.mode === 'result') raf(tick); else { ui.anim = 1; draw(); }
     });
   }
+  function depthNote() { toast('No section depth was saved with these values, so ' + trim(cfg.h, 2) + ' cm is used for the stresses. You can change it in the menu.', null, null, 'warn', 6500); cfg.hSet = true; save(); }
+  function setField(id) {
+    cfg.field = fieldOf(id).id; save(); syncAll();
+    if (ui.result) details(ui.result);
+    if (cfg.field !== 'u' && !cfg.hSet) depthNote();
+    draw();
+  }
   function doSolve() {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (ui.pending) applyPending(ui.pending.guess);
-    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
+    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.h > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
     var r;
     try { r = FEM.solve({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8 }); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
@@ -761,11 +828,12 @@
       draw(); return;
     }
     hideToast();
-    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I;
-    ui.result = r; ui.modes = null; ui.readout = null;
+    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; addStress(r);
+    ui.result = r; ui.modes = null; ui.readout = null; ui.readAt = null;
     ui.scale = r.maxDisp > 0 ? niceNear(Math.max(1e-6, 0.13 * Math.max(r.diag, 1e-9) / r.maxDisp)) : 1;
     ui.mode = 'result'; syncAll(); resize(); details(r); animate();
     if (r.lost) toast(r.lost === 1 ? '1 support or load is not on the structure and was left out.' : r.lost + ' supports or loads are not on the structure and were left out.', null, null, 'warn', 6000);
+    else if (cfg.field !== 'u' && !cfg.hSet) depthNote();
     else if (r.maxDisp > 0.2 * r.diag) toast('This moves a lot for its size. The method assumes small movements, so treat the numbers as rough.', null, null, 'warn', 6000);
   }
   /* ---------- vibration modes ---------- */
@@ -846,7 +914,19 @@
     });
     h += '<tr><th>Sum of reactions</th><th>' + f3(r.sums.rx) + '</th><th>' + f3(r.sums.ry) + '</th><th></th></tr>';
     h += '<tr><th>Sum of loads</th><th>' + f3(r.sums.fx) + '</th><th>' + f3(r.sums.fy) + '</th><th></th></tr></table>';
-    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308; for every member.</p>';
+    h += '<h3>Stresses</h3><table><tr><th>Result</th><th>MPa</th><th>at (x, y) m</th></tr>';
+    LIVE.forEach(function (f) {
+      if (f.id === 'u') return;
+      var pk = peakOf(r, f), q = pk[1] ? pk[1].el.sm[pk[1].k] : null;
+      h += '<tr' + (f.id === cfg.field ? ' class="cur"' : '') + '><td>' + PEAKW[f.id] + '</td><td>' + f3(pk[0] / 1e6) + '</td><td>' + (q ? '(' + trim(q[0], 2) + ', ' + trim(q[1], 2) + ')' : '&ndash;') + '</td></tr>';
+    });
+    h += '</table><p>Every member is a beam with the section in the menu, with its outer fibres h/2 = ' + trim(r.h / 2, 3) + ' cm above and below its centre. Stresses are in each member&rsquo;s own axes: x along it, y across it in the plane of the frame, z out of that plane. ' +
+      '<b>&sigma;xx</b> is the stress along the member: the axial force over the area, plus or minus the bending moment over W = 2I/h = ' + trim(2 * r.I / r.h, 4) + ' cm&sup3;. Highest and lowest are the two outer fibres of a cross-section, plus in tension. ' +
+      '<b>&tau;xy</b> is the shear force over the whole area, an average; in an I-beam the web carries most of it, so its real peak is higher. ' +
+      '<b>Von Mises</b> is &radic;(&sigma;xx&sup2; + 3&tau;xy&sup2;) with the larger outer-fibre &sigma;xx and that shear. In a real section the two peak at different heights, so it errs on the high side. ' +
+      '<b>Principal stresses</b> &sigma;1 and &sigma;3 are the largest and smallest of &sigma;xx and 0 at the outer fibres, where the shear is zero, and of the axial stress with the shear at the centre line. ' +
+      '&sigma;yy, &sigma;zz, &tau;yz and &tau;zx are zero in a 2D frame: beam fibres act only along the member, and nothing twists it or loads it out of its plane. Peaks at joints, holes and load points are not shown.</p>';
+    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, depth h = ' + trim(r.h, 3) + ' cm for every member.</p>';
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
@@ -903,15 +983,24 @@
     $('bScaleUp').addEventListener('click', function () { ui.scale = niceStep(ui.scale, true); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bScaleDown').addEventListener('click', function () { ui.scale = niceStep(ui.scale, false); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bReplay').addEventListener('click', animate);
+    var rf = $('resField');
+    var grp = document.createElement('optgroup'); grp.label = 'Stress, member axes: x along, y across';
+    FIELDS.forEach(function (f) { var o = document.createElement('option'); o.value = f.id; o.textContent = f.menu; (f.group ? grp : rf).appendChild(o); });
+    rf.appendChild(grp);
+    rf.addEventListener('change', function () {
+      var f = anyField(rf.value);
+      if (f && f.none) { rf.value = cfg.field; toast(f.none, null, null, 'warn', 7000); return; }   // a stress a beam does not have: say why, and keep the picture
+      setField(rf.value);
+    });
     $('bDetails').addEventListener('click', function () { if (ui.result) { details(ui.result); openSheet('details'); } });
     each('[data-ex]', function (b) { b.addEventListener('click', function () { loadExample(b.getAttribute('data-ex')); }); });
     var sel = $('preset');
     PRESETS.forEach(function (p, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = p[0]; sel.appendChild(o); });
     var oc = document.createElement('option'); oc.value = '-1'; oc.textContent = 'Custom values'; sel.appendChild(oc);
     function again(massOnly) { if (ui.mode === 'modes') doModes(true); else if (ui.mode === 'result' && !massOnly) doSolve(); }   // a result on screen follows the new values; density plays no part in the static one
-    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; cfg.rho = p[4]; cfg.rhoSet = true; save(); syncAll(); again(); } });
-    [['inE', 'E'], ['inA', 'A'], ['inI', 'I'], ['inRho', 'rho']].forEach(function (q) {
-      $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0 && isFinite(v)) { cfg[q[1]] = v; if (q[1] === 'rho') cfg.rhoSet = true; save(); } syncAll(); if (v > 0 && isFinite(v)) again(q[1] === 'rho'); });
+    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; cfg.rho = p[4]; cfg.rhoSet = true; cfg.h = p[6]; cfg.hSet = true; save(); syncAll(); again(); } });
+    [['inE', 'E'], ['inA', 'A'], ['inI', 'I'], ['inRho', 'rho'], ['inH', 'h']].forEach(function (q) {
+      $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0 && isFinite(v)) { cfg[q[1]] = v; if (q[1] === 'rho') cfg.rhoSet = true; if (q[1] === 'h') cfg.hSet = true; save(); } syncAll(); if (v > 0 && isFinite(v)) again(q[1] === 'rho'); });
     });
     $('swAsk').addEventListener('change', function () { cfg.askFit = this.checked; save(); });
     $('swSnap').addEventListener('change', function () { setSnap(this.checked); });
@@ -946,7 +1035,7 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample };
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');
     if (ob) ob.hidden = false;

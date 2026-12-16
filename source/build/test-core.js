@@ -273,5 +273,54 @@ function wobble(i) { return Math.sin(i * 1.7) * 2.2 + Math.cos(i * 0.6) * 1.8; }
   const ngon = (k) => { const P = []; for (let s = 0; s < k; s++) for (let i = 0; i < 12; i++) { const a0 = 2 * Math.PI * s / k, a1 = 2 * Math.PI * (s + 1) / k, u = i / 12; P.push([200 + 90 * (Math.cos(a0) * (1 - u) + Math.cos(a1) * u), 200 + 90 * (Math.sin(a0) * (1 - u) + Math.sin(a1) * u)]); } P.push([290, 200]); return P; };
   [3, 4, 5, 6].forEach((k) => { const r = FEM.recognize(ngon(k), 1); ok(k + '-sided shape -> straight sides', r.guess === 'poly' && r.poly.pts.length === k, r.guess + ' ' + (r.poly && r.poly.pts.length)); });
 }
+// Inner forces and beam stresses along the members, against hand formulas (outer fibre 10 cm, an IPE 200)
+{
+  const c = 0.1;
+  const atP = (r, x, y) => { let best = null; r.elems.forEach((el) => { if (!el.fs) return; el.fs.forEach((f, k) => { const d = Math.hypot(el.sm[k][0] - x, el.sm[k][1] - y); if (!best || d < best.d - 1e-12) best = { d, f }; }); }); return best.f; };
+  const peak = (r, key, lowest) => { let m = lowest ? Infinity : -Infinity; r.elems.forEach((el) => { if (el.fs) el.fs.forEach((f) => { const v = FEM.beamStress(f[0], f[1], f[2], A, I, c)[key]; m = lowest ? Math.min(m, v) : Math.max(m, v); }); }); return m; };
+  for (const flip of [false, true]) {
+    const t = flip ? ' (drawn tip to root)' : '';
+    const r = FEM.solve(M({ prims: [flip ? line(1, [4, 0], [0, 0]) : line(1, [0, 0], [4, 0])], supports: [{ x: 0, y: 0, type: 'clamp' }], ploads: [{ x: 4, y: 0, fx: 0, fy: -10, m: 0 }] }));
+    close('cantilever |M| at the root = PL' + t, Math.abs(atP(r, 0, 0)[2]), 40e3, 1e-9);
+    close('cantilever |M| at the middle = PL/2' + t, Math.abs(atP(r, 2, 0)[2]), 20e3, 1e-9);
+    ok('cantilever M at the tip = 0' + t, Math.abs(atP(r, 4, 0)[2]) < 1e-6);
+    close('cantilever |V| = P' + t, Math.abs(atP(r, 2, 0)[1]), 10e3, 1e-9);
+    ok('cantilever top fibre in tension (hogging)' + t, (flip ? 1 : -1) * atP(r, 0, 0)[2] > 0);
+    close('cantilever bending stress PLc/I' + t, peak(r, 'bend'), 40e3 * c / I, 1e-9);
+    close('cantilever highest normal stress +PLc/I' + t, peak(r, 'top'), 40e3 * c / I, 1e-9);
+    close('cantilever lowest normal stress -PLc/I' + t, peak(r, 'low', true), -40e3 * c / I, 1e-9);
+    close('cantilever shear stress P/A' + t, peak(r, 'sh'), 10e3 / A, 1e-9);
+    close('cantilever von Mises sqrt(s^2 + 3t^2)' + t, peak(r, 'vm'), Math.hypot(40e3 * c / I, Math.sqrt(3) * 10e3 / A), 1e-9);
+  }
+  const ss = FEM.solve(M({ prims: [line(1, [0, 0], [6, 0])], supports: [{ x: 0, y: 0, type: 'pin' }, { x: 6, y: 0, type: 'rollerY' }], dloads: [{ prim: 1, w: 5, dir: 'down' }] }));
+  close('SS UDL M at midspan wL^2/8', atP(ss, 3, 0)[2], 22.5e3, 1e-9);
+  close('SS UDL M at 1.5 m w x (L - x)/2', atP(ss, 1.5, 0)[2], 5e3 * 1.5 * 4.5 / 2, 1e-9);
+  close('SS UDL |V| at the end wL/2', Math.abs(atP(ss, 0, 0)[1]), 15e3, 1e-9);
+  const cc = Math.cos(0.7), sn = Math.sin(0.7);
+  const bar = FEM.solve(M({ prims: [line(1, [0, 0], [3 * cc, 3 * sn])], supports: [{ x: 0, y: 0, type: 'clamp' }], ploads: [{ x: 3 * cc, y: 3 * sn, fx: 100 * cc, fy: 100 * sn, m: 0 }] }));
+  close('inclined bar axial stress N/A', peak(bar, 'ax'), 100e3 / A, 1e-9);
+  ok('inclined bar has no bending', peak(bar, 'bend') < 1e-3, peak(bar, 'bend'));
+  const pull = FEM.solve(M({ prims: [line(1, [0, 0], [4, 0])], supports: [{ x: 0, y: 0, type: 'clamp' }], dloads: [{ prim: 1, w: 3, dir: 'right' }] }));
+  close('load along the member: N at the root = pL', atP(pull, 0, 0)[0], 12e3, 1e-9);
+  close('load along the member: N halfway = pL/2', atP(pull, 2, 0)[0], 6e3, 1e-9);
+  const pf = FEM.solve(M({ prims: [line(1, [0, 0], [0, 3]), line(2, [0, 3], [5, 3]), line(3, [5, 3], [5, 0])], supports: [{ x: 0, y: 0, type: 'pin' }, { x: 5, y: 0, type: 'pin' }], ploads: [{ x: 0, y: 3, fx: 10, fy: 0, m: 0 }], dloads: [{ prim: 2, w: 5, dir: 'down' }] }));
+  let mc = null, mb = null;
+  pf.elems.forEach((el) => { if (!el.fs) return; [[0, el.a], [el.fs.length - 1, el.b]].forEach(([k, nd]) => { const q = pf.nodes[nd]; if (Math.hypot(q.x, q.y - 3) < 1e-9) { if (Math.abs(el.c) < 1e-9) mc = el.fs[k][2]; else mb = el.fs[k][2]; } }); });
+  close('portal: the moment turns the corner unchanged', Math.abs(mc), Math.abs(mb), 1e-9);
+  close('portal: column top moment = horizontal reaction x height', Math.abs(mc), Math.abs(pf.reactions.filter((q) => q.x === 0)[0].rx) * 3e3, 1e-9);
+}
+{
+  // principal stresses of a beam section, by Mohr's circle: at the centre line sigma = N/A meets tau = V/A, at the outer fibres tau = 0
+  const A = 1e-2, I = 1e-4, c = 0.1, s = FEM.beamStress(-200e3, 50e3, 0, A, I, c);   // -20 MPa axial, 5 MPa shear, no bending
+  const R = Math.sqrt(100e12 + 25e12);
+  close('principal: pure compression with shear, sigma1 = -10 + sqrt(10^2 + 5^2) MPa', s.p1, -10e6 + R, 1e-12);
+  close('principal: at the centre line sigma3 = -10 - sqrt(10^2 + 5^2) MPa, below the -20 MPa at the fibres', s.p3, -10e6 - R, 1e-12);
+  const b = FEM.beamStress(0, 0, 30e3, A, I, c);   // pure bending: 30 MPa at the fibres
+  close('principal: pure bending, sigma1 = +30 MPa', b.p1, 30e6, 1e-12);
+  close('principal: pure bending, sigma3 = -30 MPa', b.p3, -30e6, 1e-12);
+  const v = FEM.beamStress(0, 20e3, 0, A, I, c);   // pure shear 2 MPa
+  close('principal: pure shear, sigma1 = tau', v.p1, 2e6, 1e-12);
+  close('principal: pure shear, sigma3 = -tau', v.p3, -2e6, 1e-12);
+}
 console.log(`\n${n - fails}/${n} passed`);
 process.exit(fails ? 1 : 0);

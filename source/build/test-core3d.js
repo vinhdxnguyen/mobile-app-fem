@@ -364,5 +364,49 @@ var E = 200e9, G = 79.3e9;
   const m8 = F.floater({ nStrut: 8 }), w8 = F.hullWeights(m8);
   close('13 and the hull weights do not change with the strut division', w8.reduce((x, y) => x + y, 0), sum, 1e-12);
 }
+// 14. stress in the member walls against hand results
+{
+  const L = 10, P = 1e5;
+  function cant(sec, n, bar) {
+    const nodes = [], elems = [];
+    for (let i = 0; i <= n; i++) nodes.push({ x: L * i / n, y: 0, z: 0, key: 'n' + i });
+    for (let i = 0; i < n; i++) elems.push({ a: i, b: i + 1, sec: 0, member: 0, bar: bar });
+    return { nodes, elems, secs: [sec], members: [{ id: 0, elems: elems.map((e, i) => i) }], E: 200e9, G: 79e9, rho: 7850, supports: [{ n: 0, fix: CL }], loads: [], dloads: [], gravity: 0 };
+  }
+  const tb = F.tube(1, 0.02), rm = 0.49;
+  let m = cant(tb, 4); m.loads = [{ n: 4, f: [0, 0, -P, 0, 0, 0] }];
+  let r = F.solve(m), q = F.sectionAt(r, 0, 0);
+  close('14 tip load: moment at the root is P L', q.My, P * L, 1e-9);
+  close('14 tip load: top fibre at the root in tension, M c / I', F.wallStress(tb, q, 0, 0.5)[0], P * L * 0.5 / tb.Iy, 1e-9);
+  close('14 tip load: bottom fibre the same in compression', F.wallStress(tb, q, 0, -0.5)[0], -P * L * 0.5 / tb.Iy, 1e-9);
+  close('14 tip load: shear in a thin tube at the side, V / (pi r t)', Math.abs(F.wallStress(tb, q, 0.5, 0)[1]), P / (PI * rm * 0.02), 1e-9);
+  close('14 tip load: moment part way along', F.sectionAt(r, 1, 0.5).My, P * (L - 3.75), 1e-9);
+  m = cant(tb, 4); m.dloads = [{ member: 0, w: [0, 0, -1e4] }]; r = F.solve(m); q = F.sectionAt(r, 0, 0.5);
+  close('14 line load: moment w (L-x)^2 / 2', q.My, 1e4 * 8.75 * 8.75 / 2, 1e-9);
+  close('14 line load: shear w (L-x)', -q.Vz, 1e4 * 8.75, 1e-9);
+  m = cant(tb, 2); m.loads = [{ n: 2, f: [0, 0, 0, P, 0, 0] }]; r = F.solve(m);
+  close('14 twisting: tau = T / (2 pi r^2 t)', F.wallStress(tb, F.sectionAt(r, 0, 0.3), 0.5, 0)[1], P / (2 * PI * rm * rm * 0.02), 1e-9);
+  m = cant(tb, 2); m.loads = [{ n: 2, f: [P, 0, 0, 0, 0, 0] }]; r = F.solve(m);
+  close('14 pull: sigma = N / A everywhere', F.wallStress(tb, F.sectionAt(r, 1, 0.7), 0.3, 0.4)[0], P / tb.A, 1e-9);
+  m = cant(tb, 1, true); m.supports.push({ n: 1, fix: CL }); m.dloads = [{ member: 0, w: [0, 0, -1e4] }]; r = F.solve(m);
+  close('14 a bar under a load across it bends w L^2 / 8 at mid length', -F.sectionAt(r, 0, 0.5).My, 1e4 * L * L / 8, 1e-9);
+  const bx = F.box(2, 1, 0.02); m = cant(bx, 2); m.loads = [{ n: 2, f: [0, P, 0, 0, 0, 0] }]; r = F.solve(m); q = F.sectionAt(r, 0, 0);
+  close('14 box, sideways tip load: side plate in tension, M (b/2) / Iz', F.wallStress(bx, q, -1, 0)[0], P * L * 1 / bx.Iz, 1e-9);
+  close('14 box: sideways shear in the deck plate, V / Asy', Math.abs(F.wallStress(bx, q, 0, 0.5)[1]), P / bx.Asy, 1e-9);
+  // the floater: the stress on the hull surface follows the member results
+  const fl = F.floater({ E: 210e9, G: 80.77e9 });
+  fl.supports = [1, 2, 3].map((c) => ({ n: fl.col[c][0], fix: [1, 1, 1, 0, 0, 0] })); fl.supports.push({ n: fl.col[1][2], fix: [1, 1, 0, 0, 0, 1] });
+  fl.loads = [{ n: fl.col[0][4], f: [0, 0, -5e6, 0, 0, 0] }]; fl.gravity = 9.81;
+  r = F.solve(fl);
+  const sk = F.skin(fl), msig = Math.max(...Object.values(r.memberForces).map((x) => x.sig)), vm = F.skinStress(sk, r, 'vm'), xx = F.skinStress(sk, r, 'xx'), p1 = F.skinStress(sk, r, 'p1'), p3 = F.skinStress(sk, r, 'p3');
+  ok('14 floater: a stress at every surface point', vm.v.length === sk.V.length && Array.from(vm.v).every(isFinite));
+  close('14 floater: largest von Mises on the surface is the largest member stress', vm.hi, msig, 0.03);
+  close('14 floater: largest size of sigma xx too', Math.max(xx.hi, -xx.lo), msig, 0.03);
+  ok('14 floater: sigma1 >= sigma xx >= sigma3 at every point', Array.from(xx.v).every((v, i) => p1.v[i] >= v - 1 && p3.v[i] <= v + 1));
+  ok('14 floater: von Mises is at least the size of sigma xx', Array.from(xx.v).every((v, i) => vm.v[i] >= Math.abs(v) - 1));
+  const fb = F.floater({ E: 210e9, G: 80.77e9, strut: 'bar' }); fb.supports = fl.supports; fb.loads = fl.loads; fb.gravity = 9.81;
+  const rb = F.solve(fb), vb = F.skinStress(F.skin(fb), rb, 'vm');
+  close('14 floater with bar struts: von Mises peak follows the member results', vb.hi, Math.max(...Object.values(rb.memberForces).map((x) => x.sig)), 0.03);
+}
 console.log('\n' + pass + ' passed, ' + failn + ' failed');
 process.exit(failn ? 1 : 0);

@@ -639,6 +639,70 @@ var FEM3 = (function () {
     return D;
   }
 
+  /* ---------- stress in the member walls ----------
+     A member is a beam, so its wall carries σxx along the member and a shear τ in the wall; stress across the member is zero in beam theory.
+     Section forces at a distance x from end a, taken as what the part beyond x does to the part before it, in the element's local axes. */
+  function sectionAt(res, e, xi) {
+    var p = res.P[e], f = p.f, f0 = res.F0[e], x = xi * p.L, w = f0 ? [2 * f0[0] / p.L, 2 * f0[1] / p.L, 2 * f0[2] / p.L] : [0, 0, 0];
+    return { N: -f[0] - w[0] * x, Vy: -f[1] - w[1] * x, Vz: -f[2] - w[2] * x, T: -f[3],
+      My: -f[4] - x * f[2] - x * x / 2 * w[2], Mz: -f[5] + x * f[1] + x * x / 2 * w[1] };
+  }
+  /* σxx and the shear τ along the wall (signed, anticlockwise round the section seen from end b) at the wall point (y, z) */
+  function wallStress(sec, q, y, z) {
+    var sx = q.N / sec.A - q.Mz * y / sec.Iz + q.My * z / sec.Iy, tau;
+    if (sec.kind === 'box') {
+      var t = sec.t, bm = sec.b - t, hm = sec.h - t, tT = q.T / (2 * bm * hm * t);
+      if (abs(z) / sec.h >= abs(y) / sec.b) tau = (z >= 0 ? -1 : 1) * q.Vy / sec.Asy + tT;   // deck or keel plate: the sideways shear
+      else tau = (y >= 0 ? 1 : -1) * q.Vz / sec.Asz + tT;                                     // side plate: the up and down shear
+    } else {
+      var r = Math.max(1e-6, sec.D / 2 - sec.t / 2), c = PI * r * r * sec.t, h = Math.hypot(y, z), cy = h > 1e-9 ? y / h * r : r, cz = h > 1e-9 ? z / h * r : 0;
+      tau = (-q.Vy * cz + q.Vz * cy) / c + q.T / (2 * c);
+    }
+    return [sx, tau];
+  }
+  var SFIELDS = ['vm', 'xx', 'tau', 'p1', 'p3'];
+  function stressOf(id, s) {
+    var sx = s[0], t = s[1], R = sqrt(sx * sx / 4 + t * t);
+    return id === 'vm' ? sqrt(sx * sx + 3 * t * t) : id === 'xx' ? sx : id === 'tau' ? abs(t) : id === 'p1' ? sx / 2 + R : sx / 2 - R;
+  }
+  /* The stress at every vertex of the surface, for one of SFIELDS, in Pa. A vertex on a member's axis, like a strut drawn as a line,
+     takes the value round its wall with the largest size. Returns {v, hi, lo, hiAt, loAt}. */
+  function skinStress(sk, res, id) {
+    var model = res.model, nV = sk.V.length, mem = new Int32Array(nV).fill(-1), out = new Float32Array(nV), hi = -Infinity, lo = Infinity, hiAt = -1, loAt = -1, i, k;
+    function own(list) { list.forEach(function (f) { f.v.forEach(function (v) { if (mem[v] < 0) mem[v] = f.member; }); }); }   // the first member drawn through a vertex owns it
+    own(sk.faces); own(sk.lines); own(sk.axes);
+    var cache = {};
+    function pick(v) {   // element and place along it for a vertex
+      var st = sk.stations[sk.vs[v]];
+      if (st.e !== undefined) return [st.e, st.xi];
+      var m = model.members[mem[v]], list = m ? m.elems : model.elems.map(function (el, q) { return q; }), best = null, bd = Infinity;
+      list.forEach(function (e) { var el = model.elems[e]; if (!best && (el.a === st.n || el.b === st.n)) best = [e, el.a === st.n ? 0 : 1]; });
+      if (best) return best;
+      list.forEach(function (e) {   // a node the member does not reach: the nearer end of its nearest element
+        var p = res.P[e];
+        [0, 1].forEach(function (xi) { var c = xi ? p.pb : p.pa, d = Math.hypot(sk.V[v][0] - c[0], sk.V[v][1] - c[1], sk.V[v][2] - c[2]); if (d < bd) { bd = d; best = [e, xi]; } });
+      });
+      return best;
+    }
+    for (i = 0; i < nV; i++) {
+      var pk = pick(i); if (!pk) continue;
+      var e = pk[0], xi = pk[1], p = res.P[e], key = e + '_' + xi, q = cache[key] || (cache[key] = sectionAt(res, e, xi));
+      var c = [p.pa[0] + (p.pb[0] - p.pa[0]) * xi, p.pa[1] + (p.pb[1] - p.pa[1]) * xi, p.pa[2] + (p.pb[2] - p.pa[2]) * xi];
+      var d = [sk.V[i][0] - c[0], sk.V[i][1] - c[1], sk.V[i][2] - c[2]], R = p.R, y = R[3] * d[0] + R[4] * d[1] + R[5] * d[2], z = R[6] * d[0] + R[7] * d[1] + R[8] * d[2], val;
+      if (Math.hypot(y, z) < 1e-6) {   // on the axis: the worst point round the wall
+        var sec = p.sec, ry = sec.kind === 'box' ? sec.b / 2 : sec.D / 2, rz = sec.kind === 'box' ? sec.h / 2 : sec.D / 2;
+        val = 0;
+        for (k = 0; k < 24; k++) {
+          var a = 2 * PI * k / 24, cy = Math.cos(a), cz = Math.sin(a);
+          if (sec.kind === 'box') { var sc = 1 / Math.max(abs(cy), abs(cz)); cy *= sc; cz *= sc; }
+          var w = stressOf(id, wallStress(sec, q, cy * ry, cz * rz)); if (abs(w) > abs(val)) val = w;
+        }
+      } else val = stressOf(id, wallStress(p.sec, q, y, z));
+      out[i] = val;
+      if (val > hi) { hi = val; hiAt = i; } if (val < lo) { lo = val; loAt = i; }
+    }
+    return { v: out, hi: hi, lo: lo, hiAt: hiAt, loAt: loAt, mem: mem };
+  }
   /* Weight per node for the rigid fit: the length of column and pontoon it stands for (half of each element on it). Struts count 0,
      so the fit does not change with how finely the struts are divided or whether they are bars. */
   function hullWeights(model) {
@@ -651,7 +715,7 @@ var FEM3 = (function () {
     return w;
   }
   return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
-    floater: floater, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, GEO: GEO, arm: arm, MSG: MSG,
+    floater: floater, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM3;

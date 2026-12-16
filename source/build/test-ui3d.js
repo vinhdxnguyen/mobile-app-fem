@@ -58,6 +58,34 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A with the float motion', t.ui().elastic === false && /Largest movement \d+ mm/.test(t.text('res3Max')) && t.ui().maxShown > 4, t.text('res3Max'));
   ok('A scale drops to life size', t.ui().scale === 1);
   t.click('#b3Replay'); await t.wait(60); ok('A replay runs', t.ui().anim > 0);
+  // the result picker: movement or the stress in the member walls
+  const sel = t.doc.getElementById('res3Field');
+  ok('A2 the result picker sits in the result row', !!sel && sel.closest('#o3Result') && sel.options.length === 9 && sel.querySelectorAll('optgroup option').length === 8 && sel.value === 'u', sel && sel.options.length);
+  const msig = Math.max(...Object.values(t.ui().result.memberForces).map((q) => q.sig));
+  t.setInput('res3Field', 'vm', 'change'); t.frame();
+  ok('A2 von Mises colors the hull', t.ui().field === 'vm' && !!t.ui().ss && /^von Mises up to [\d.]+ MPa$/.test(t.text('res3Max')), t.text('res3Max'));
+  near('A2 von Mises peak is the largest member stress', t.ui().ss.hi, msig, 0.03);
+  ok('A2 colors stay on the scale', Array.from(t.ui().ss.v).every((v) => isFinite(v) && v >= 0));
+  t.setInput('res3Field', 'xx', 'change'); t.frame();
+  const sx = t.ui().ss;
+  ok('A2 σxx shows its range, signed', /^σxx -[\d.]+ to [\d.]+ MPa$/.test(t.text('res3Max')) && sx.lo < 0 && sx.hi > 0, t.text('res3Max'));
+  near('A2 the largest σxx size is the largest member stress', Math.max(-sx.lo, sx.hi), msig, 0.03);
+  t.setInput('res3Field', 'tau', 'change'); t.frame();
+  ok('A2 τ is a size and smaller than σxx', /^τ up to [\d.]+ MPa$/.test(t.text('res3Max')) && t.ui().ss.lo >= 0 && t.ui().ss.hi < msig, t.text('res3Max'));
+  t.setInput('res3Field', 'p1', 'change'); const p1 = t.ui().ss; t.setInput('res3Field', 'p3', 'change'); const p3 = t.ui().ss;
+  ok('A2 σ1 is never below zero and σ3 never above', p1.lo >= -1e-6 && p3.hi <= 1e-6 && /^σ3 -[\d.]+ to [\d.]+ MPa$/.test(t.text('res3Max')), t.text('res3Max'));
+  ['yy', 'zz', 'yz'].forEach((id) => {
+    t.setInput('res3Field', id, 'change');
+    ok('A2 ' + id + ' cannot arise in a beam and says why', t.ui().field === 'p3' && sel.value === 'p3' && /is zero here/.test(t.text('toast3')) && !t.doc.getElementById('toast3').hidden, t.text('toast3'));
+  });
+  t.frame(); t.tapNode('c0:6'); ok('A2 tapping a point gives its stress', /σ3 -?[\d.e-]+ MPa round the wall here/.test(t.text('toast3')), t.text('toast3'));
+  t.click('#b3Details');
+  ok('A2 details list the stress results', /Stress in the member walls/.test(t.text('det3Body')) && /zero in beam theory/.test(t.text('det3Body')) && t.doc.querySelectorAll('#det3Body table')[1].rows.length === 9, t.text('det3Body').slice(0, 200));
+  t.click('#details3 [data-x3]');
+  t.click('#t3Elastic'); t.frame(); ok('A2 bending only keeps the stress pick', t.ui().field === 'p3' && /σ3/.test(t.text('res3Max')));
+  t.click('#t3Elastic');
+  t.setInput('res3Field', 'u', 'change'); t.frame();
+  ok('A2 back to movement', t.ui().field === 'u' && !t.ui().ss && /Largest movement \d+ mm/.test(t.text('res3Max')), t.text('res3Max'));
   ok('A no errors', t.errors.length === 0, t.errors);
 
   // ---------- B. turning, zooming, picking ----------

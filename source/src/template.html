@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>FEM Sketch</title>
-<meta name="claude:search" content="FEM Sketch is a touch app for simple finite element analysis of 2D frames. You sketch lines and circles with a finger, the app straightens them, then you tap points to add supports (fixed, clamp, roller) and loads (point load, surface load) and press Solve. It shows the original shape with the deformed shape in colour, the largest displacement and the support reactions. Modes computes the natural frequencies and shows each vibration mode shape moving. Also called a beam and frame calculator or structural sketch solver.">
+<meta name="description" content="FEM Sketch is a touch app for simple finite element analysis of 2D frames. You sketch lines and circles with a finger, the app straightens them, then you tap points to add supports (fixed, clamp, roller) and loads (point load, surface load) and press Solve. It shows the original shape with the deformed shape in colour, the largest displacement and the support reactions, and can colour the members by stress instead: von Mises, the principal stresses, or the components σxx and τxy along the member. Modes computes the natural frequencies and shows each vibration mode shape moving. Also called a beam and frame calculator or structural sketch solver.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -57,6 +57,7 @@
     </div>
     <div id="oErase" class="orow" hidden><span class="hint">Tap a line, circle, support or load to remove it.</span><button id="bClearAll" class="chip danger">Clear all</button></div>
     <div id="oResult" class="orow" hidden>
+      <select id="resField" class="rfield" aria-label="Result to show"></select>
       <span class="resmax" id="resMax"></span>
       <div class="stepper"><button id="bScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resScale"></span><button id="bScaleUp" aria-label="Larger deformation">+</button></div>
       <button id="bReplay" class="chip">Replay</button>
@@ -87,7 +88,7 @@
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure.</li>
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it.</li>
-    <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour.</li>
+    <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour. The list beside the result picks what the colour shows: the movement, or a stress in the members.</li>
     <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density below and ignores the loads. It also works with no supports.</li>
   </ol>
   <h3>Examples</h3>
@@ -101,6 +102,7 @@
   <label class="field"><span>Elastic modulus E</span><input id="inE" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>
   <label class="field"><span>Area A</span><input id="inA" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&sup2;</span></label>
   <label class="field"><span>Second moment I</span><input id="inI" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&#8308;</span></label>
+  <label class="field"><span>Section depth h (for stresses)</span><input id="inH" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm</span></label>
   <label class="field"><span>Density (for Modes)</span><input id="inRho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>
   <h3>Drawing</h3>
   <label class="switch"><span>Ask before straightening a shape</span><input id="swAsk" type="checkbox"></label>
@@ -113,6 +115,7 @@
   </div>
   <h3>What the model assumes</h3>
   <p>Every line, arc and circle is a beam that can stretch and bend (a 2D frame), joined rigidly wherever pieces touch or cross. Lengths are in metres, loads in kN and kN/m, displacements in mm. A surface load is spread evenly along the member you tap. Small displacements, elastic material.</p>
+  <p>Stresses are beam stresses: axial force over area and bending moment over section modulus at the outer fibres, with the section depth above and a section the same above and below its centre, and the shear force spread evenly over the area. They are given in each member&rsquo;s own axes, x along it and y across it: &sigma;xx and &tau;xy, with von Mises and the principal stresses from them. &sigma;yy, &sigma;zz, &tau;yz and &tau;zx are zero in a 2D frame, and picking one says why. Stresses are in MPa.</p>
   <p>Vibration modes count only the members' own mass (density times area) and move in the plane of the sketch. They use slender-beam theory, with no shear deformation or rotary inertia, so short, deep members come out somewhat too high.</p>
   <h3>Start again</h3>
   <button class="btn danger" id="bClear">Clear the whole sketch</button>
